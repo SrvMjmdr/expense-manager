@@ -1,4 +1,4 @@
-const CACHE_NAME = "expense-pwa-v1";
+const CACHE_NAME = "expense-pwa-v2";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
@@ -25,10 +25,25 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  // Never cache Supabase database API calls
-  if (event.request.url.includes("supabase.co")) return;
+  // Ignore non-GET, non-HTTP(S), and Supabase API requests
+  if (
+    event.request.method !== "GET" ||
+    !event.request.url.startsWith("http") ||
+    event.request.url.includes("supabase.co")
+  ) {
+    return;
+  }
 
+  // Network-first: fetch latest Vercel files when online, fallback to cache offline
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    fetch(event.request)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return response;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

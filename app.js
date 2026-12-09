@@ -16,6 +16,9 @@ const totalIncomeEl = document.getElementById("totalIncome");
 const totalExpenseEl = document.getElementById("totalExpense");
 const netBalanceEl = document.getElementById("netBalance");
 
+const themeToggle = document.getElementById("themeToggle");
+const installBtn = document.getElementById("installBtn");
+
 // Set today's date as default
 document.getElementById("date").valueAsDate = new Date();
 
@@ -164,7 +167,25 @@ window.deleteTransaction = async function (id) {
 filterType.addEventListener("change", renderTable);
 searchInput.addEventListener("input", renderTable);
 
-// 10. PWA Service Worker & Install Prompt
+// 10. Dark Theme Toggle
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  themeToggle.textContent = theme === "dark" ? "☀️ Light" : "🌙 Dark";
+  localStorage.setItem("theme", theme);
+}
+
+const savedTheme =
+  localStorage.getItem("theme") ||
+  (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+
+applyTheme(savedTheme);
+
+themeToggle.addEventListener("click", () => {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  applyTheme(next);
+});
+
+// 11. PWA Service Worker & Install Prompt
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./sw.js").catch(console.error);
@@ -172,7 +193,6 @@ if ("serviceWorker" in navigator) {
 }
 
 let deferredPrompt;
-const installBtn = document.getElementById("installBtn");
 
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();

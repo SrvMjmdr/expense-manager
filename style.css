@@ -23,6 +23,7 @@ body {
   color: var(--text);
   line-height: 1.5;
   padding-bottom: 3rem;
+  transition: background 0.2s ease, color 0.2s ease;
 }
 
 .app-header {
@@ -43,6 +44,12 @@ body {
 .subtitle {
   font-size: 0.85rem;
   color: #94a3b8;
+}
+
+.header-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
 }
 
 .container {
@@ -167,6 +174,10 @@ select:focus {
   cursor: pointer;
 }
 
+.btn-secondary:hover {
+  background: #475569;
+}
+
 .btn-delete {
   background: transparent;
   color: var(--expense);
@@ -261,4 +272,39 @@ td.desc-cell {
   text-align: center;
   padding: 2rem;
   color: var(--muted);
+}
+
+/* Dark Theme Overrides */
+[data-theme="dark"] {
+  --bg: #0b1120;
+  --surface: #1e293b;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --border: #334155;
+  --income: #4ade80;
+  --expense: #f87171;
+  --transfer: #38bdf8;
+}
+
+[data-theme="dark"] input,
+[data-theme="dark"] select {
+  background: #0f172a;
+  color: var(--text);
+  color-scheme: dark;
+}
+
+[data-theme="dark"] th {
+  background: #0f172a;
+}
+
+[data-theme="dark"] .badge-income   { background: #14532d; color: #bbf7d0; }
+[data-theme="dark"] .badge-expense  { background: #7f1d1d; color: #fecaca; }
+[data-theme="dark"] .badge-transfer { background: #0c4a6e; color: #bae6fd; }
+
+[data-theme="dark"] .btn-delete {
+  border-color: #7f1d1d;
+}
+
+[data-theme="dark"] .btn-delete:hover {
+  background: #450a0a;
 }
