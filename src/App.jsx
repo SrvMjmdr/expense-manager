@@ -8,8 +8,12 @@ import {
   Download,
   RefreshCw,
   Wallet,
+  RotateCcw,
+  Loader2,
+  CheckCircle2,
 } from "lucide-react";
 import { db } from "./supabaseClient";
+import { resetToDemoData } from "./utils/demoData";
 import DashboardTab from "./components/DashboardTab";
 import AiEntryTab from "./components/AiEntryTab";
 import HistoryTab from "./components/HistoryTab";
@@ -21,10 +25,13 @@ const TABS = [
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState("entry");
+  const [activeTab, setActiveTab] = useState("dashboard");
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [resettingDemo, setResettingDemo] = useState(false);
+  const [demoVersion, setDemoVersion] = useState(0);
+  const [toastMsg, setToastMsg] = useState("");
   const [error, setError] = useState("");
   const [deferredPrompt, setDeferredPrompt] = useState(null);
 
@@ -47,6 +54,11 @@ export default function App() {
     window.addEventListener("beforeinstallprompt", handler);
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
+
+  function showToast(msg) {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(""), 4000);
+  }
 
   async function loadTransactions(isManual = false) {
     if (isManual) setRefreshing(true);
@@ -71,6 +83,27 @@ export default function App() {
   useEffect(() => {
     loadTransactions();
   }, []);
+
+  async function handleResetDemo() {
+    const ok = window.confirm(
+      "Clear ALL existing transaction history and load 300 fresh demo entries covering the last 3 months?"
+    );
+    if (!ok) return;
+
+    setResettingDemo(true);
+    setError("");
+
+    try {
+      const insertedCount = await resetToDemoData(db);
+      setDemoVersion((v) => v + 1);
+      await loadTransactions();
+      showToast(`History cleared! Loaded ${insertedCount} demo entries (3 months).`);
+    } catch (err) {
+      alert(err.message || "Failed to reset demo data.");
+    } finally {
+      setResettingDemo(false);
+    }
+  }
 
   async function handleDelete(id) {
     if (!window.confirm("Delete this transaction?")) return;
@@ -103,9 +136,9 @@ export default function App() {
 
       {/* Sticky Glass Header */}
       <header className="sticky top-0 z-30 backdrop-blur-xl bg-white/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800/80 transition-colors duration-300">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
           {/* Brand Logo */}
-          <div className="flex items-center gap-2.5 group cursor-default">
+          <div className="flex items-center gap-2.5 group cursor-default shrink-0">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-600/25 group-hover:scale-105 transition-transform duration-200">
               <Wallet className="w-5 h-5" />
             </div>
@@ -141,12 +174,30 @@ export default function App() {
           </nav>
 
           {/* Right Controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Reset to 300 Demo Entries Button */}
+            <button
+              onClick={handleResetDemo}
+              disabled={resettingDemo}
+              title="Clear history & load 300 demo entries (3 months)"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-semibold cursor-pointer transition-all duration-200 active:scale-95 disabled:opacity-60"
+            >
+              {resettingDemo ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {resettingDemo ? "Resetting..." : "Reset Demo"}
+              </span>
+              <span className="sm:hidden">Demo</span>
+            </button>
+
             <button
               onClick={() => loadTransactions(true)}
               title="Sync with Supabase"
               aria-label="Sync with Supabase"
-              className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer transition-all duration-200 active:scale-95"
+              className="p-2 sm:p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer transition-all duration-200 active:scale-95"
             >
               <RefreshCw
                 className={`w-4 h-4 ${refreshing ? "animate-spin text-blue-500" : ""}`}
@@ -156,7 +207,7 @@ export default function App() {
             <button
               onClick={() => setDarkMode((prev) => !prev)}
               aria-label="Toggle dark theme"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium cursor-pointer transition-all duration-200 active:scale-95"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-medium cursor-pointer transition-all duration-200 active:scale-95"
             >
               {darkMode ? (
                 <>
@@ -174,23 +225,34 @@ export default function App() {
             {deferredPrompt && (
               <button
                 onClick={handleInstall}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-md shadow-blue-600/25 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-95"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-md shadow-blue-600/25 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-95"
               >
                 <Download className="w-4 h-4" />
-                <span>Install</span>
+                <span className="hidden sm:inline">Install</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
-      {/* Active Tab Content (key triggers smooth entrance animation on tab switch) */}
+      {/* Success Toast Notification */}
+      {toastMsg && (
+        <div className="fixed top-20 right-4 left-4 sm:left-auto z-40 animate-pop">
+          <div className="flex items-center gap-2.5 px-4 py-3 rounded-2xl backdrop-blur-xl bg-emerald-600 text-white text-xs sm:text-sm font-semibold shadow-xl shadow-emerald-600/30">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{toastMsg}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Active Tab Content */}
       <main
         key={activeTab}
         className="max-w-7xl mx-auto mt-6 px-4 sm:px-6 animate-fade-up"
       >
         {activeTab === "dashboard" && (
           <DashboardTab
+            key={demoVersion}
             transactions={transactions}
             onViewHistory={() => setActiveTab("history")}
           />
