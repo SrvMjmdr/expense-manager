@@ -1,29 +1,33 @@
 import { useEffect, useState } from "react";
 import { db } from "./supabaseClient";
-import SummaryCards from "./components/SummaryCards";
-import TransactionForm from "./components/TransactionForm";
-import TransactionTable from "./components/TransactionTable";
+import DashboardTab from "./components/DashboardTab";
+import AiEntryTab from "./components/AiEntryTab";
+import HistoryTab from "./components/HistoryTab";
+
+const TABS = [
+  { id: "dashboard", label: "Dashboard", icon: "📊" },
+  { id: "entry", label: "AI Entry", icon: "✨" },
+  { id: "history", label: "History", icon: "📜" },
+];
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState("entry");
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [deferredPrompt, setDeferredPrompt] = useState(null);
 
-  // Dark Mode state (reads saved preference or device setting)
   const [darkMode, setDarkMode] = useState(() => {
     const saved = localStorage.getItem("theme");
     if (saved) return saved === "dark";
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
   });
 
-  // Apply or remove the "dark" class on <html> whenever darkMode changes
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
     localStorage.setItem("theme", darkMode ? "dark" : "light");
   }, [darkMode]);
 
-  // Listen for the browser's PWA install event
   useEffect(() => {
     const handler = (e) => {
       e.preventDefault();
@@ -33,7 +37,6 @@ export default function App() {
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
 
-  // Load transactions from Supabase
   async function loadTransactions() {
     setError("");
     const { data, error: fetchError } = await db
@@ -50,15 +53,12 @@ export default function App() {
     setLoading(false);
   }
 
-  // Run loadTransactions() once when the app opens
   useEffect(() => {
     loadTransactions();
   }, []);
 
-  // Delete a transaction
   async function handleDelete(id) {
     if (!window.confirm("Delete this transaction?")) return;
-
     const { error: deleteError } = await db
       .from("transactions")
       .delete()
@@ -71,7 +71,6 @@ export default function App() {
     await loadTransactions();
   }
 
-  // Trigger PWA install prompt
   async function handleInstall() {
     if (!deferredPrompt) return;
     deferredPrompt.prompt();
@@ -80,50 +79,86 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-12 transition-colors">
+    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-24 md:pb-12 transition-colors">
       {/* Header */}
-      <header className="bg-slate-900 text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold">Expense Manager</h1>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-              React v2
-            </span>
+      <header className="bg-slate-900 text-white px-5 py-3.5 sticky top-0 z-20 shadow-sm">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-lg font-bold">Expense Manager AI</h1>
+            <p className="text-xs text-slate-400">PhonePe · Wallet · Cash</p>
           </div>
-          <p className="text-xs text-slate-400">Synced across Mobile & PC</p>
-        </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setDarkMode((prev) => !prev)}
-            className="bg-slate-700 hover:bg-slate-600 text-white text-sm px-3.5 py-2 rounded-lg cursor-pointer transition-colors"
-            aria-label="Toggle dark theme"
-          >
-            {darkMode ? "☀️ Light" : "🌙 Dark"}
-          </button>
+          {/* Desktop Tabs */}
+          <nav className="hidden md:flex items-center gap-1 bg-slate-800 p-1 rounded-lg">
+            {TABS.map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-4 py-1.5 rounded-md text-sm font-medium cursor-pointer transition-colors ${
+                  activeTab === tab.id
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-300 hover:text-white hover:bg-slate-700"
+                }`}
+              >
+                {tab.icon} {tab.label}
+              </button>
+            ))}
+          </nav>
 
-          {deferredPrompt && (
+          {/* Header Actions */}
+          <div className="flex items-center gap-2">
             <button
-              onClick={handleInstall}
-              className="bg-blue-600 hover:bg-blue-500 text-white text-sm px-3.5 py-2 rounded-lg cursor-pointer transition-colors"
+              onClick={() => setDarkMode((prev) => !prev)}
+              className="bg-slate-700 hover:bg-slate-600 text-white text-xs sm:text-sm px-3 py-1.5 rounded-lg cursor-pointer"
             >
-              Install App
+              {darkMode ? "☀️ Light" : "🌙 Dark"}
             </button>
-          )}
+
+            {deferredPrompt && (
+              <button
+                onClick={handleInstall}
+                className="bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm px-3 py-1.5 rounded-lg cursor-pointer"
+              >
+                Install
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto mt-5 px-4 flex flex-col gap-5">
-        <SummaryCards transactions={transactions} />
-        <TransactionForm onTransactionAdded={loadTransactions} />
-        <TransactionTable
-          transactions={transactions}
-          loading={loading}
-          error={error}
-          onDelete={handleDelete}
-        />
+      {/* Active Tab Content */}
+      <main className="max-w-7xl mx-auto mt-5 px-4">
+        {activeTab === "dashboard" && (
+          <DashboardTab transactions={transactions} />
+        )}
+        {activeTab === "entry" && <AiEntryTab onSaved={loadTransactions} />}
+        {activeTab === "history" && (
+          <HistoryTab
+            transactions={transactions}
+            loading={loading}
+            error={error}
+            onDelete={handleDelete}
+          />
+        )}
       </main>
+
+      {/* Mobile Bottom Tab Bar */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-3 z-20">
+        {TABS.map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`py-2.5 flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer ${
+              activeTab === tab.id
+                ? "text-blue-600 dark:text-blue-400"
+                : "text-slate-500 dark:text-slate-400"
+            }`}
+          >
+            <span className="text-base">{tab.icon}</span>
+            <span>{tab.label}</span>
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }
