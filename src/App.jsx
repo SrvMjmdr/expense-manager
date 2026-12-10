@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
   Sparkles,
+  BarChart3,
   History,
   Sun,
   Moon,
@@ -16,15 +17,18 @@ import { db } from "./supabaseClient";
 import { resetToDemoData } from "./utils/demoData";
 import DashboardTab from "./components/DashboardTab";
 import AiEntryTab from "./components/AiEntryTab";
+import StatisticsTab from "./components/StatisticsTab";
 import HistoryTab from "./components/HistoryTab";
 
 const TABS = [
-  { id: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
-  { id: "entry", label: "AI Entry", Icon: Sparkles },
-  { id: "history", label: "History", Icon: History },
+  { id: "dashboard", label: "Dashboard", shortLabel: "Dashboard", Icon: LayoutDashboard },
+  { id: "entry", label: "AI Entry", shortLabel: "AI Entry", Icon: Sparkles },
+  { id: "statistics", label: "Statistics", shortLabel: "Stats", Icon: BarChart3 },
+  { id: "history", label: "History", shortLabel: "History", Icon: History },
 ];
 
 export default function App() {
+  // Always open on Dashboard first
   const [activeTab, setActiveTab] = useState("dashboard");
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -138,7 +142,10 @@ export default function App() {
       <header className="sticky top-0 z-30 backdrop-blur-xl bg-white/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800/80 transition-colors duration-300">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
           {/* Brand Logo */}
-          <div className="flex items-center gap-2.5 group cursor-default shrink-0">
+          <button
+            onClick={() => setActiveTab("dashboard")}
+            className="flex items-center gap-2.5 group cursor-pointer shrink-0 text-left"
+          >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-600/25 group-hover:scale-105 transition-transform duration-200">
               <Wallet className="w-5 h-5" />
             </div>
@@ -150,9 +157,9 @@ export default function App() {
                 PhonePe · Wallet · Cash
               </p>
             </div>
-          </div>
+          </button>
 
-          {/* Desktop Pill Navigation */}
+          {/* Desktop 4-Tab Pill Navigation */}
           <nav className="hidden md:flex items-center gap-1 p-1 rounded-2xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/70 dark:border-slate-700/70">
             {TABS.map(({ id, label, Icon }) => {
               const active = activeTab === id;
@@ -160,7 +167,7 @@ export default function App() {
                 <button
                   key={id}
                   onClick={() => setActiveTab(id)}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-200 ${
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-200 ${
                     active
                       ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm scale-[1.01]"
                       : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/50 dark:hover:bg-slate-700/50"
@@ -175,7 +182,6 @@ export default function App() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Reset to 300 Demo Entries Button */}
             <button
               onClick={handleResetDemo}
               disabled={resettingDemo}
@@ -254,10 +260,13 @@ export default function App() {
           <DashboardTab
             key={demoVersion}
             transactions={transactions}
-            onViewHistory={() => setActiveTab("history")}
+            onNavigate={setActiveTab}
           />
         )}
         {activeTab === "entry" && <AiEntryTab onSaved={() => loadTransactions()} />}
+        {activeTab === "statistics" && (
+          <StatisticsTab transactions={transactions} />
+        )}
         {activeTab === "history" && (
           <HistoryTab
             transactions={transactions}
@@ -268,16 +277,16 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Floating Glass Bottom Dock */}
+      {/* Mobile Floating Glass 4-Tab Dock */}
       <nav className="md:hidden fixed bottom-3 left-3 right-3 z-30">
-        <div className="backdrop-blur-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/40 p-1.5 grid grid-cols-3 gap-1">
-          {TABS.map(({ id, label, Icon }) => {
+        <div className="backdrop-blur-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/40 p-1.5 grid grid-cols-4 gap-1">
+          {TABS.map(({ id, shortLabel, Icon }) => {
             const active = activeTab === id;
             return (
               <button
                 key={id}
                 onClick={() => setActiveTab(id)}
-                className={`py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer transition-all duration-200 active:scale-95 ${
+                className={`py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer transition-all duration-200 active:scale-95 ${
                   active
                     ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
                     : "text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -288,7 +297,7 @@ export default function App() {
                     active ? "scale-110" : ""
                   }`}
                 />
-                <span>{label}</span>
+                <span className="truncate max-w-full">{shortLabel}</span>
               </button>
             );
           })}

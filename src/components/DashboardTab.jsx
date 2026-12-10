@@ -7,10 +7,11 @@ import {
   Banknote,
   Pencil,
   Check,
-  ChevronRight,
-  ArrowRightLeft,
+  Sparkles,
+  BarChart3,
+  History,
+  ArrowUpRight,
 } from "lucide-react";
-import DashboardCharts from "./DashboardCharts";
 
 const DEFAULT_OPENING = {
   PhonePe: 170.96,
@@ -47,7 +48,7 @@ function formatCurrency(value) {
   }).format(Number(value) || 0);
 }
 
-export default function DashboardTab({ transactions, onViewHistory }) {
+export default function DashboardTab({ transactions, onNavigate }) {
   const [opening, setOpening] = useState(() => {
     try {
       const saved = localStorage.getItem("opening_balances");
@@ -98,19 +99,40 @@ export default function DashboardTab({ transactions, onViewHistory }) {
       ? Math.max(0, Math.round((netSavings / totalIncome) * 100))
       : 0;
 
-  const recentFive = transactions.slice(0, 5);
-
   function handleOpeningChange(account, val) {
     const updated = { ...opening, [account]: parseFloat(val) || 0 };
     setOpening(updated);
     localStorage.setItem("opening_balances", JSON.stringify(updated));
   }
 
+  const quickActions = [
+    {
+      tab: "entry",
+      title: "Log with Gemini AI",
+      desc: "Type quick shorthand notes into your 5 smart boxes",
+      Icon: Sparkles,
+      badge: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+    },
+    {
+      tab: "statistics",
+      title: "View Statistics",
+      desc: "Explore monthly bar charts, category donut & top spends",
+      Icon: BarChart3,
+      badge: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
+    },
+    {
+      tab: "history",
+      title: "Recent Activity & History",
+      desc: `Browse latest activity and all ${transactions.length} records`,
+      Icon: History,
+      badge: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    },
+  ];
+
   return (
     <div className="flex flex-col gap-6">
       {/* Hero Banner + Income/Expense Cards */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Hero Net Balance Card */}
         <div className="lg:col-span-6 relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 text-white p-6 shadow-lg shadow-blue-950/20 hover:shadow-xl transition-all duration-300 group">
           <div className="pointer-events-none absolute -right-12 -top-12 w-48 h-48 rounded-full bg-blue-500/20 blur-2xl group-hover:scale-125 transition-transform duration-500" />
           <div className="pointer-events-none absolute -left-10 -bottom-16 w-40 h-40 rounded-full bg-violet-500/20 blur-2xl" />
@@ -143,7 +165,6 @@ export default function DashboardTab({ transactions, onViewHistory }) {
           </div>
         </div>
 
-        {/* Total Income Card */}
         <div className="lg:col-span-3 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs hover:shadow-lg hover:-translate-y-1 hover:border-emerald-400/50 transition-all duration-300 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -163,7 +184,6 @@ export default function DashboardTab({ transactions, onViewHistory }) {
           </div>
         </div>
 
-        {/* Total Expense Card */}
         <div className="lg:col-span-3 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs hover:shadow-lg hover:-translate-y-1 hover:border-rose-400/50 transition-all duration-300 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -268,75 +288,32 @@ export default function DashboardTab({ transactions, onViewHistory }) {
         </div>
       </section>
 
-      {/* Interactive Recharts Analytics */}
-      <DashboardCharts transactions={transactions} />
-
-      {/* Recent Activity Feed */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-bold">Recent Activity</h3>
+      {/* Quick Shortcuts to Other Tabs */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {quickActions.map(({ tab, title, desc, Icon, badge }) => (
           <button
-            onClick={onViewHistory}
-            className="flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            key={tab}
+            onClick={() => onNavigate(tab)}
+            className="text-left group rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md hover:-translate-y-1 hover:border-blue-400/60 transition-all duration-200 cursor-pointer flex items-start justify-between gap-3"
           >
-            View all <ChevronRight className="w-3.5 h-3.5" />
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${badge}`}
+              >
+                <Icon className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                  {title}
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {desc}
+                </p>
+              </div>
+            </div>
+            <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-blue-500 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0 mt-0.5" />
           </button>
-        </div>
-
-        {recentFive.length === 0 ? (
-          <p className="text-sm text-slate-500 py-6 text-center">
-            No transactions yet.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
-            {recentFive.map((tx) => {
-              const type = String(tx.transaction_type || "").toLowerCase();
-              const color =
-                type === "income"
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : type === "transfer"
-                  ? "text-sky-600 dark:text-sky-400"
-                  : "text-rose-600 dark:text-rose-400";
-              const prefix =
-                type === "income" ? "+" : type === "expense" ? "-" : "";
-
-              return (
-                <div
-                  key={tx.id}
-                  className="p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-950/70 border border-slate-200/70 dark:border-slate-800 hover:border-blue-400/50 hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="text-sm font-bold truncate">
-                      {tx.transaction_name}
-                    </p>
-                    <p
-                      className={`text-sm font-extrabold tabular-nums shrink-0 ${color}`}
-                    >
-                      {prefix}
-                      {formatCurrency(tx.amount)}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                    <span className="truncate capitalize">
-                      {tx.category} ·{" "}
-                      {type === "transfer" ? (
-                        <span className="inline-flex items-center gap-0.5">
-                          {tx.from_account}
-                          <ArrowRightLeft className="w-2.5 h-2.5 inline" />
-                          {tx.to_account}
-                        </span>
-                      ) : (
-                        tx.from_account || tx.to_account
-                      )}
-                    </span>
-                    <span className="shrink-0">{tx.date}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        ))}
       </section>
     </div>
   );
