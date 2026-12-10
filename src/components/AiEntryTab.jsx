@@ -1,8 +1,28 @@
 import { useState } from "react";
+import {
+  Sparkles,
+  Calendar,
+  Smartphone,
+  Wallet,
+  ArrowRightLeft,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  Trash2,
+  Wand2,
+  ArrowRight,
+} from "lucide-react";
 import { db } from "../supabaseClient";
 
 function getTodayDate() {
   return new Date().toLocaleDateString("en-CA");
+}
+
+function countLines(text) {
+  return text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean).length;
 }
 
 export default function AiEntryTab({ onSaved }) {
@@ -18,6 +38,22 @@ export default function AiEntryTab({ onSaved }) {
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
   const [previewRows, setPreviewRows] = useState([]);
+
+  const totalLines =
+    countLines(expensePhonePe) +
+    countLines(expenseWallet) +
+    countLines(incomePhonePe) +
+    countLines(incomeWallet) +
+    countLines(transfers);
+
+  function fillDemo() {
+    setExpensePhonePe("500 mobile recharge\n150 sensodyne");
+    setExpenseWallet("30 rail\n80 maggie");
+    setIncomePhonePe("1500 freelance payment");
+    setIncomeWallet("300 allowance to buy groceries");
+    setTransfers("8000 pw travel kolkata\n300 wc shopping");
+    setErrorMsg("");
+  }
 
   async function handleAnalyze(e) {
     e.preventDefault();
@@ -60,7 +96,10 @@ export default function AiEntryTab({ onSaved }) {
     setPreviewRows((prev) =>
       prev.map((row, i) =>
         i === index
-          ? { ...row, [field]: field === "amount" ? parseFloat(value) || 0 : value }
+          ? {
+              ...row,
+              [field]: field === "amount" ? parseFloat(value) || 0 : value,
+            }
           : row
       )
     );
@@ -87,213 +126,426 @@ export default function AiEntryTab({ onSaved }) {
       setIncomePhonePe("");
       setIncomeWallet("");
       setTransfers("");
-      setSuccessMsg(`Saved ${count} transaction(s) to database!`);
+      setSuccessMsg(`Saved ${count} transaction(s) to Supabase!`);
       await onSaved();
-      setTimeout(() => setSuccessMsg(""), 3500);
+      setTimeout(() => setSuccessMsg(""), 4000);
     }
     setSaving(false);
   }
 
-  const textareaClass =
-    "w-full min-h-[115px] p-3 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y";
+  const textareaBase =
+    "w-full min-h-[110px] p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-sm font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-950 transition-all duration-200 resize-y";
 
   return (
-    <div className="flex flex-col gap-5">
-      <form
-        onSubmit={handleAnalyze}
-        className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 shadow-xs flex flex-col gap-5"
-      >
-        {/* Header + Default Date */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold">AI Quick Entry</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Write one entry per line. Gemini decides Category, Name, and Description.
-            </p>
+    <div className="flex flex-col gap-6">
+      <form onSubmit={handleAnalyze} className="flex flex-col gap-5">
+        {/* Top Action Header Card */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-violet-600 text-white flex items-center justify-center shadow-md shadow-blue-600/25 shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold tracking-tight">
+                AI Smart Quick Entry
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Type short notes (one per line). Gemini assigns Category, Name &
+                Description automatically.
+              </p>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <label htmlFor="entryDate" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Date:
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={fillDemo}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer transition-all active:scale-95"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-violet-500" />
+              Fill Demo
+            </button>
+
+            <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <Calendar className="w-4 h-4 text-slate-500" />
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="bg-transparent text-xs sm:text-sm font-semibold focus:outline-none"
+                required
+              />
             </label>
-            <input
-              id="entryDate"
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm"
-              required
+          </div>
+        </div>
+
+        {/* Section 1: 2 Expense Boxes */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-rose-400 dark:focus-within:border-rose-500/70 focus-within:ring-4 focus-within:ring-rose-500/10 transition-all duration-200">
+            <div className="flex items-center justify-between mb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                  <Smartphone className="w-4 h-4" />
+                </span>
+                <div>
+                  <span className="text-sm font-bold block leading-tight">
+                    PhonePe Expense
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    amount + short detail
+                  </span>
+                </div>
+              </div>
+              {countLines(expensePhonePe) > 0 && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 animate-pop">
+                  {countLines(expensePhonePe)} line(s)
+                </span>
+              )}
+            </div>
+            <textarea
+              value={expensePhonePe}
+              onChange={(e) => setExpensePhonePe(e.target.value)}
+              placeholder={"500 mobile recharge\n150 sensodyne"}
+              className={textareaBase}
+            />
+          </div>
+
+          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-rose-400 dark:focus-within:border-rose-500/70 focus-within:ring-4 focus-within:ring-rose-500/10 transition-all duration-200">
+            <div className="flex items-center justify-between mb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                  <Wallet className="w-4 h-4" />
+                </span>
+                <div>
+                  <span className="text-sm font-bold block leading-tight">
+                    Wallet Expense
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    amount + short detail
+                  </span>
+                </div>
+              </div>
+              {countLines(expenseWallet) > 0 && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 animate-pop">
+                  {countLines(expenseWallet)} line(s)
+                </span>
+              )}
+            </div>
+            <textarea
+              value={expenseWallet}
+              onChange={(e) => setExpenseWallet(e.target.value)}
+              placeholder={"30 rail\n80 maggie"}
+              className={textareaBase}
             />
           </div>
         </div>
 
-        {/* 2 Expense Boxes */}
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-red-600 dark:text-red-400 mb-2">
-            Expense (amount + short note)
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-semibold mb-1.5">
-                PhonePe Expense
-              </label>
-              <textarea
-                value={expensePhonePe}
-                onChange={(e) => setExpensePhonePe(e.target.value)}
-                placeholder={"500 mobile recharge\n150 sensodyne"}
-                className={textareaClass}
-              />
+        {/* Section 2: 2 Income Boxes */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-emerald-400 dark:focus-within:border-emerald-500/70 focus-within:ring-4 focus-within:ring-emerald-500/10 transition-all duration-200">
+            <div className="flex items-center justify-between mb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                  <Smartphone className="w-4 h-4" />
+                </span>
+                <div>
+                  <span className="text-sm font-bold block leading-tight">
+                    PhonePe Income
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    amount + source/note
+                  </span>
+                </div>
+              </div>
+              {countLines(incomePhonePe) > 0 && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 animate-pop">
+                  {countLines(incomePhonePe)} line(s)
+                </span>
+              )}
             </div>
+            <textarea
+              value={incomePhonePe}
+              onChange={(e) => setIncomePhonePe(e.target.value)}
+              placeholder={"5000 allowance to pay rent\n1500 freelance payment"}
+              className={textareaBase}
+            />
+          </div>
 
-            <div>
-              <label className="block text-sm font-semibold mb-1.5">
-                Wallet Expense
-              </label>
-              <textarea
-                value={expenseWallet}
-                onChange={(e) => setExpenseWallet(e.target.value)}
-                placeholder={"30 rail\n80 maggie"}
-                className={textareaClass}
-              />
+          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-emerald-400 dark:focus-within:border-emerald-500/70 focus-within:ring-4 focus-within:ring-emerald-500/10 transition-all duration-200">
+            <div className="flex items-center justify-between mb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                  <Wallet className="w-4 h-4" />
+                </span>
+                <div>
+                  <span className="text-sm font-bold block leading-tight">
+                    Wallet Income
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    amount + source/note
+                  </span>
+                </div>
+              </div>
+              {countLines(incomeWallet) > 0 && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 animate-pop">
+                  {countLines(incomeWallet)} line(s)
+                </span>
+              )}
             </div>
+            <textarea
+              value={incomeWallet}
+              onChange={(e) => setIncomeWallet(e.target.value)}
+              placeholder={"300 allowance to buy groceries\n800 bonus"}
+              className={textareaBase}
+            />
           </div>
         </div>
 
-        {/* 2 Income Boxes */}
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-green-600 dark:text-green-400 mb-2">
-            Income (amount + short note)
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-semibold mb-1.5">
-                PhonePe Income
-              </label>
-              <textarea
-                value={incomePhonePe}
-                onChange={(e) => setIncomePhonePe(e.target.value)}
-                placeholder={"5000 allowance to pay rent\n1500 freelance payment"}
-                className={textareaClass}
-              />
+        {/* Section 3: 1 Transfer Box */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-sky-400 dark:focus-within:border-sky-500/70 focus-within:ring-4 focus-within:ring-sky-500/10 transition-all duration-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="w-7 h-7 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+                <ArrowRightLeft className="w-4 h-4" />
+              </span>
+              <div>
+                <span className="text-sm font-bold block leading-tight">
+                  Account Transfer
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  amount + 2-letter code + reason
+                </span>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-sm font-semibold mb-1.5">
-                Wallet Income
-              </label>
-              <textarea
-                value={incomeWallet}
-                onChange={(e) => setIncomeWallet(e.target.value)}
-                placeholder={"300 allowance to buy groceries\n800 bonus"}
-                className={textareaClass}
-              />
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+              <span className="px-2 py-0.5 rounded-md bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300">
+                p = PhonePe
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300">
+                w = Wallet
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+                c = Cash
+              </span>
+              {countLines(transfers) > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 animate-pop">
+                  {countLines(transfers)} line(s)
+                </span>
+              )}
             </div>
           </div>
-        </div>
 
-        {/* 1 Transfer Box */}
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-              Transfer (amount + code + note)
-            </h3>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300 font-medium">
-              p = PhonePe · w = Wallet · c = Cash (e.g. pw = PhonePe → Wallet)
-            </span>
-          </div>
           <textarea
             value={transfers}
             onChange={(e) => setTransfers(e.target.value)}
             placeholder={"8000 pw travel kolkata\n300 wc shopping"}
-            className={textareaClass}
+            className={`${textareaBase} min-h-[90px]`}
           />
         </div>
 
-        {/* Submit / Status */}
-        <div className="flex flex-wrap items-center gap-3">
+        {/* Submit Bar & Status Alerts */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="submit"
-            disabled={analyzing}
-            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold px-5 py-2.5 rounded-lg text-sm cursor-pointer transition-colors"
+            disabled={analyzing || totalLines === 0}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:brightness-110 disabled:opacity-50 disabled:hover:brightness-100 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98]"
           >
-            {analyzing ? "Analyzing with Gemini AI..." : "Analyze with Gemini AI"}
+            {analyzing ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Analyzing {totalLines} line(s)...
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                Analyze with Gemini AI {totalLines > 0 ? `(${totalLines})` : ""}
+              </>
+            )}
           </button>
 
           {errorMsg && (
-            <span className="text-sm text-red-600 dark:text-red-400 font-medium">
-              {errorMsg}
-            </span>
+            <div className="flex items-center gap-2 text-sm font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-4 py-2 rounded-xl animate-pop">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
           )}
+
           {successMsg && (
-            <span className="text-sm text-green-600 dark:text-green-400 font-medium">
-              {successMsg}
-            </span>
+            <div className="flex items-center gap-2 text-sm font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-2 rounded-xl animate-pop">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{successMsg}</span>
+            </div>
           )}
         </div>
       </form>
 
       {/* AI Parsed Preview & Confirm Section */}
       {previewRows.length > 0 && (
-        <section className="bg-white dark:bg-slate-800 border-2 border-blue-500/60 rounded-xl p-5 shadow-xs">
+        <section className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-blue-500/60 p-5 shadow-xl shadow-blue-600/10 animate-fade-up">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
-              <h3 className="text-base font-bold">
-                Review AI-Parsed Entries ({previewRows.length})
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-blue-500" />
+                Review AI Entries ({previewRows.length})
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Edit any cell if needed, then click Save to insert into Supabase.
+                Tweak any field if needed, then save everything in one tap.
               </p>
             </div>
-            <div className="flex gap-2">
+
+            <div className="flex items-center gap-2 w-full sm:w-auto">
               <button
                 onClick={() => setPreviewRows([])}
-                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-sm cursor-pointer"
+                className="flex-1 sm:flex-none px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
               >
                 Discard
               </button>
               <button
                 onClick={handleSaveAll}
                 disabled={saving}
-                className="bg-green-600 hover:bg-green-700 disabled:opacity-60 text-white font-semibold px-4 py-2 rounded-lg text-sm cursor-pointer"
+                className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold shadow-md shadow-emerald-600/25 cursor-pointer transition-all active:scale-95"
               >
-                {saving ? "Saving..." : `Confirm & Save All (${previewRows.length})`}
+                {saving ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" /> Saving...
+                  </>
+                ) : (
+                  `Confirm & Save (${previewRows.length})`
+                )}
               </button>
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Editable Cards */}
+          <div className="md:hidden flex flex-col gap-3">
+            {previewRows.map((row, i) => (
+              <div
+                key={i}
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col gap-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300">
+                    {row.transaction_type}
+                  </span>
+                  <button
+                    onClick={() => removePreviewRow(i)}
+                    className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={row.transaction_name}
+                    onChange={(e) =>
+                      updatePreviewRow(i, "transaction_name", e.target.value)
+                    }
+                    placeholder="Name"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={row.amount}
+                    onChange={(e) => updatePreviewRow(i, "amount", e.target.value)}
+                    placeholder="Amount"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold text-right tabular-nums"
+                  />
+                  <input
+                    type="text"
+                    value={row.category}
+                    onChange={(e) =>
+                      updatePreviewRow(i, "category", e.target.value)
+                    }
+                    placeholder="Category"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                  <input
+                    type="date"
+                    value={row.date}
+                    onChange={(e) => updatePreviewRow(i, "date", e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 text-xs">
+                  <input
+                    type="text"
+                    value={row.from_account}
+                    onChange={(e) =>
+                      updatePreviewRow(i, "from_account", e.target.value)
+                    }
+                    placeholder="From"
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={row.to_account}
+                    onChange={(e) =>
+                      updatePreviewRow(i, "to_account", e.target.value)
+                    }
+                    placeholder="To"
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+
+                <input
+                  type="text"
+                  value={row.transaction_description}
+                  onChange={(e) =>
+                    updatePreviewRow(i, "transaction_description", e.target.value)
+                  }
+                  placeholder="Description"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-600 dark:text-slate-300"
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Editable Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs border-collapse min-w-[850px]">
               <thead>
-                <tr className="bg-slate-50 dark:bg-slate-900 text-slate-500 uppercase text-left">
-                  <th className="p-2 border-b border-slate-200 dark:border-slate-700">Date</th>
-                  <th className="p-2 border-b border-slate-200 dark:border-slate-700">Type</th>
-                  <th className="p-2 border-b border-slate-200 dark:border-slate-700">Amount</th>
-                  <th className="p-2 border-b border-slate-200 dark:border-slate-700">Category</th>
-                  <th className="p-2 border-b border-slate-200 dark:border-slate-700">Name</th>
-                  <th className="p-2 border-b border-slate-200 dark:border-slate-700">From</th>
-                  <th className="p-2 border-b border-slate-200 dark:border-slate-700">To</th>
-                  <th className="p-2 border-b border-slate-200 dark:border-slate-700">Description</th>
-                  <th className="p-2 border-b border-slate-200 dark:border-slate-700"></th>
+                <tr className="bg-slate-50 dark:bg-slate-950 text-slate-500 uppercase text-left">
+                  <th className="p-2.5 border-b border-slate-200 dark:border-slate-800">Date</th>
+                  <th className="p-2.5 border-b border-slate-200 dark:border-slate-800">Type</th>
+                  <th className="p-2.5 border-b border-slate-200 dark:border-slate-800">Amount</th>
+                  <th className="p-2.5 border-b border-slate-200 dark:border-slate-800">Category</th>
+                  <th className="p-2.5 border-b border-slate-200 dark:border-slate-800">Name</th>
+                  <th className="p-2.5 border-b border-slate-200 dark:border-slate-800">From</th>
+                  <th className="p-2.5 border-b border-slate-200 dark:border-slate-800">To</th>
+                  <th className="p-2.5 border-b border-slate-200 dark:border-slate-800">Description</th>
+                  <th className="p-2.5 border-b border-slate-200 dark:border-slate-800"></th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {previewRows.map((row, i) => (
-                  <tr key={i} className="border-b border-slate-200 dark:border-slate-700">
+                  <tr
+                    key={i}
+                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  >
                     <td className="p-1.5">
                       <input
                         type="date"
                         value={row.date}
                         onChange={(e) => updatePreviewRow(i, "date", e.target.value)}
-                        className="px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-transparent"
+                        className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent"
                       />
                     </td>
-                    <td className="p-1.5 capitalize font-semibold">{row.transaction_type}</td>
+                    <td className="p-1.5 capitalize font-bold text-blue-600 dark:text-blue-400">
+                      {row.transaction_type}
+                    </td>
                     <td className="p-1.5">
                       <input
                         type="number"
                         step="0.01"
                         value={row.amount}
                         onChange={(e) => updatePreviewRow(i, "amount", e.target.value)}
-                        className="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-transparent"
+                        className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent font-semibold tabular-nums"
                       />
                     </td>
                     <td className="p-1.5">
@@ -301,7 +553,7 @@ export default function AiEntryTab({ onSaved }) {
                         type="text"
                         value={row.category}
                         onChange={(e) => updatePreviewRow(i, "category", e.target.value)}
-                        className="w-28 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-transparent"
+                        className="w-28 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent"
                       />
                     </td>
                     <td className="p-1.5">
@@ -311,23 +563,27 @@ export default function AiEntryTab({ onSaved }) {
                         onChange={(e) =>
                           updatePreviewRow(i, "transaction_name", e.target.value)
                         }
-                        className="w-32 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-transparent"
+                        className="w-32 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent font-semibold"
                       />
                     </td>
                     <td className="p-1.5">
                       <input
                         type="text"
                         value={row.from_account}
-                        onChange={(e) => updatePreviewRow(i, "from_account", e.target.value)}
-                        className="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-transparent"
+                        onChange={(e) =>
+                          updatePreviewRow(i, "from_account", e.target.value)
+                        }
+                        className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent"
                       />
                     </td>
                     <td className="p-1.5">
                       <input
                         type="text"
                         value={row.to_account}
-                        onChange={(e) => updatePreviewRow(i, "to_account", e.target.value)}
-                        className="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-transparent"
+                        onChange={(e) =>
+                          updatePreviewRow(i, "to_account", e.target.value)
+                        }
+                        className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent"
                       />
                     </td>
                     <td className="p-1.5">
@@ -335,17 +591,22 @@ export default function AiEntryTab({ onSaved }) {
                         type="text"
                         value={row.transaction_description}
                         onChange={(e) =>
-                          updatePreviewRow(i, "transaction_description", e.target.value)
+                          updatePreviewRow(
+                            i,
+                            "transaction_description",
+                            e.target.value
+                          )
                         }
-                        className="w-48 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-transparent"
+                        className="w-52 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent"
                       />
                     </td>
-                    <td className="p-1.5">
+                    <td className="p-1.5 text-right">
                       <button
                         onClick={() => removePreviewRow(i)}
-                        className="text-red-500 hover:underline cursor-pointer"
+                        title="Remove row"
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950 cursor-pointer transition-colors"
                       >
-                        Remove
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </td>
                   </tr>
