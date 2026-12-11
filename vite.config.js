@@ -12,20 +12,43 @@ export default defineConfig({
       srcDir: "src",
       filename: "sw.js",
       registerType: "autoUpdate",
-      includeAssets: ["icon.svg"],
+      injectRegister: "auto",
+      includeAssets: [
+        "icon.svg",
+        "pwa-192x192.png",
+        "pwa-512x512.png",
+        "maskable-icon-512x512.png",
+      ],
+      injectManifest: {
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,webp}"],
+      },
       manifest: {
-        name: "Expense Manager AI",
+        id: "/",
+        name: "Expense Manager",
         short_name: "ExpenseAI",
         start_url: "/",
+        scope: "/",
         display: "standalone",
-        background_color: "#0f172a",
+        background_color: "#f1f5f9",
         theme_color: "#0f172a",
         icons: [
           {
-            src: "/icon.svg",
-            sizes: "any",
-            type: "image/svg+xml",
-            purpose: "any maskable",
+            src: "/pwa-192x192.png",
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "/pwa-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "/maskable-icon-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable",
           },
         ],
         share_target: {
@@ -39,7 +62,7 @@ export default defineConfig({
             files: [
               {
                 name: "receipt",
-                accept: ["image/*", ".png", ".jpg", ".jpeg", ".webp"],
+                accept: ["image/*"],
               },
             ],
           },
