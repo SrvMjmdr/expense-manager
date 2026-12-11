@@ -1,48 +1,79 @@
-import { precacheAndRoute, cleanupOutdatedCaches } from "workbox-precaching";
+import { clientsClaim } from "workbox-core";
+import { cleanupOutdatedCaches, precacheAndRoute } from "workbox-precaching";
 
-const SHARE_CACHE = "expense-share-target-v1";
-const SHARED_IMAGE_KEY = "/_shared-receipt";
+const SHARE_CACHE = "expense-ai-share-cache";
+const SHARED_IMAGE_KEY = "/shared-receipt-image";
 
-self.addEventListener("install", () => {
-  self.skipWaiting();
-});
-
-self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
-});
-
+// Register Share Target handler FIRST (before Workbox precaching routes)
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
-  // Intercept Android Web Share Target image uploads
   if (event.request.method === "POST" && url.pathname === "/share-target") {
     event.respondWith(
       (async () => {
         try {
           const formData = await event.request.formData();
-          const file = formData.get("receipt");
 
-          if (file && file.size > 0) {
+          // Check "receipt" first, then fall back to any shared file/blob entry
+          let imageFile = formData
+            .getAll("receipt")
+            .find((f) => f && typeof f !== "string" && f.size > 0);
+
+          if (!imageFile) {
+            for (const [, value] of formData.entries()) {
+              if (value && typeof value !== "string" && value.size > 0) {
+                imageFile = value;
+                break;
+              }
+            }
+          }
+
+          if (imageFile) {
+            // Read raw bytes fully into memory before caching (fixes Android Chrome stream drop)
+            const buffer = await imageFile.arrayBuffer();
+            const mimeType =
+              imageFile.type && imageFile.type.startsWith("image/")
+                ? imageFile.type
+                : "image/jpeg";
+
             const cache = await caches.open(SHARE_CACHE);
-            const headers = new Headers({
-              "Content-Type": file.type || "image/jpeg",
-              "X-Shared-Filename": encodeURIComponent(file.name || "receipt.jpg"),
-            });
-            await cache.put(SHARED_IMAGE_KEY, new Response(file, { headers }));
+            const cacheUrl = new URL(SHARED_IMAGE_KEY, self.location.origin).href;
+
+            await cache.put(
+              cacheUrl,
+              new Response(buffer, {
+                headers: {
+                  "Content-Type": mimeType,
+                  "X-File-Name": encodeURIComponent(
+                    imageFile.name || "shared-receipt.jpg"
+                  ),
+                },
+              })
+            );
+
+            const redirectUrl = new URL(
+              "/?tab=entry&shared=1",
+              self.location.origin
+            ).href;
+            return Response.redirect(redirectUrl, 303);
           }
         } catch (err) {
-          console.error("Failed to store shared receipt:", err);
+          console.error("Share target handling failed:", err);
         }
 
-        // 303 redirect forces a clean GET request to open the AI Entry tab
-        return Response.redirect("/?tab=entry&shared=1", 303);
+        const fallbackUrl = new URL(
+          "/?tab=entry&share_error=1",
+          self.location.origin
+        ).href;
+        return Response.redirect(fallbackUrl, 303);
       })()
     );
-    return;
   }
 });
 
+self.skipWaiting();
+clientsClaim();
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST, {
-  ignoreURLParametersMatching: [/.*/],
+  ignoreURLParametersMatching: [/^tab$/, /^shared$/, /^share_error$/],
 });

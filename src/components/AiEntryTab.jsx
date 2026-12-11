@@ -24,12 +24,18 @@ import {
   Undo2,
   Eraser,
   RotateCw,
+  PlusCircle,
 } from "lucide-react";
 import { db } from "../supabaseClient";
 import { compressImageFile } from "../utils/imageUtils";
 
-const SHARE_CACHE = "expense-ai-share-cache";
-const SHARED_IMAGE_KEY = "/shared-receipt-image";
+const BOX_KEYS = [
+  "expensePhonePe",
+  "expenseWallet",
+  "incomePhonePe",
+  "incomeWallet",
+  "transfers",
+];
 
 const BOX_CONFIG = {
   expensePhonePe: {
@@ -39,6 +45,8 @@ const BOX_CONFIG = {
     Icon: Smartphone,
     iconBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
     badgeBg: "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300",
+    selectedBorder:
+      "border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300 ring-2 ring-rose-500/25",
     ringClass:
       "hover:border-rose-400/70 dark:hover:border-rose-500/60 focus-within:border-rose-400 focus-within:ring-4 focus-within:ring-rose-500/10",
     canScan: true,
@@ -50,6 +58,8 @@ const BOX_CONFIG = {
     Icon: Wallet,
     iconBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
     badgeBg: "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300",
+    selectedBorder:
+      "border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300 ring-2 ring-rose-500/25",
     ringClass:
       "hover:border-rose-400/70 dark:hover:border-rose-500/60 focus-within:border-rose-400 focus-within:ring-4 focus-within:ring-rose-500/10",
     canScan: true,
@@ -62,6 +72,8 @@ const BOX_CONFIG = {
     iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
     badgeBg:
       "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300",
+    selectedBorder:
+      "border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 ring-2 ring-emerald-500/25",
     ringClass:
       "hover:border-emerald-400/70 dark:hover:border-emerald-500/60 focus-within:border-emerald-400 focus-within:ring-4 focus-within:ring-emerald-500/10",
     canScan: true,
@@ -74,6 +86,8 @@ const BOX_CONFIG = {
     iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
     badgeBg:
       "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300",
+    selectedBorder:
+      "border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 ring-2 ring-emerald-500/25",
     ringClass:
       "hover:border-emerald-400/70 dark:hover:border-emerald-500/60 focus-within:border-emerald-400 focus-within:ring-4 focus-within:ring-emerald-500/10",
     canScan: true,
@@ -85,6 +99,8 @@ const BOX_CONFIG = {
     Icon: ArrowRightLeft,
     iconBg: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
     badgeBg: "bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300",
+    selectedBorder:
+      "border-sky-500 bg-sky-500/10 text-sky-700 dark:text-sky-300 ring-2 ring-sky-500/25",
     ringClass:
       "hover:border-sky-400/70 dark:hover:border-sky-500/60 focus-within:border-sky-400 focus-within:ring-4 focus-within:ring-sky-500/10",
     canScan: false,
@@ -213,7 +229,13 @@ function evaluateExpression(rawExpr) {
   }
 }
 
-export default function AiEntryTab({ onSaved }) {
+export default function AiEntryTab({
+  onSaved,
+  pendingSharedFile = null,
+  onSharedFileHandled,
+  shareError = "",
+  onClearShareError,
+}) {
   const [date, setDate] = useState(getTodayDate());
   const [expensePhonePe, setExpensePhonePe] = useState("");
   const [expenseWallet, setExpenseWallet] = useState("");
@@ -225,7 +247,7 @@ export default function AiEntryTab({ onSaved }) {
   const [undoStacks, setUndoStacks] = useState(EMPTY_UNDO_STACKS);
   const lastTypingSnapshotRef = useRef({});
 
-  // Fullscreen editor state
+  // Fullscreen box editor state
   const [expandedBox, setExpandedBox] = useState(null);
   const [isClosingFullscreen, setIsClosingFullscreen] = useState(false);
   const [viewportMetrics, setViewportMetrics] = useState(null);
@@ -235,31 +257,37 @@ export default function AiEntryTab({ onSaved }) {
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcExpr, setCalcExpr] = useState("");
 
-  // Refs so popstate handler always reads fresh overlay state
+  // Shared / Smart Scan Box-Picker Modal state
+  const [scanModal, setScanModal] = useState(null);
+  // scanModal = { loading, previewUrl, base64, mimeType, text, selectedBox, suggestedBox, detectedDate, summary, error }
+
+  // Refs for popstate back-gesture handler
   const expandedBoxRef = useRef(null);
   const calcOpenRef = useRef(false);
+  const scanModalOpenRef = useRef(false);
   expandedBoxRef.current = expandedBox;
   calcOpenRef.current = calcOpen;
+  scanModalOpenRef.current = Boolean(scanModal);
 
   // Scan & Redo Scan state
   const [splitItems, setSplitItems] = useState(true);
   const [scanningBox, setScanningBox] = useState(null);
   const [scanBanner, setScanBanner] = useState(null);
   const [lastScanPayload, setLastScanPayload] = useState(null);
-  // lastScanPayload = { base64, mimeType, previewUrl, requestedTargetBox, appliedBoxKey, addedBlock }
 
   // Analyze & Save state
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [lastFailedAction, setLastFailedAction] = useState(null); // "scan" | "analyze" | null
+  const [lastFailedAction, setLastFailedAction] = useState(null);
   const [successMsg, setSuccessMsg] = useState("");
   const [previewRows, setPreviewRows] = useState([]);
 
   const uploadInputRef = useRef(null);
   const cameraInputRef = useRef(null);
   const activeTargetRef = useRef("auto");
-  const scanReceiptRef = useRef(null);
+  const startModalScanRef = useRef(null);
+  const scanDirectRef = useRef(null);
 
   const boxValues = {
     expensePhonePe,
@@ -284,7 +312,14 @@ export default function AiEntryTab({ onSaved }) {
     countLines(incomeWallet) +
     countLines(transfers);
 
-  // Push a snapshot onto a box's Undo stack (max 30 snapshots per box)
+  // Display any share error forwarded from App.jsx
+  useEffect(() => {
+    if (shareError) {
+      setErrorMsg(shareError);
+      onClearShareError?.();
+    }
+  }, [shareError]);
+
   function pushUndoSnapshot(boxKey, valueToSave) {
     setUndoStacks((prev) => {
       const stack = prev[boxKey] || [];
@@ -298,7 +333,6 @@ export default function AiEntryTab({ onSaved }) {
     });
   }
 
-  // Handle typing inside a box with smart Undo snapshots (on pause or newline)
   function handleBoxTextChange(boxKey, nextVal) {
     const currentVal = boxValues[boxKey];
     const now = Date.now();
@@ -339,7 +373,6 @@ export default function AiEntryTab({ onSaved }) {
     fullscreenTextareaRef.current?.focus();
   }
 
-  // Visual animation for closing fullscreen box editor
   function triggerCloseFullscreenVisual() {
     setCalcOpen(false);
     setCalcExpr("");
@@ -350,7 +383,6 @@ export default function AiEntryTab({ onSaved }) {
     }, 190);
   }
 
-  // Open a box in Fullscreen and push a history state so Android Back Gesture closes it
   function openFullscreenBox(boxKey) {
     if (expandedBox === boxKey && !isClosingFullscreen) return;
     setIsClosingFullscreen(false);
@@ -360,7 +392,6 @@ export default function AiEntryTab({ onSaved }) {
     setExpandedBox(boxKey);
   }
 
-  // Close Fullscreen via Done button or Escape (keeps browser history balanced)
   function closeFullscreenBox() {
     if (!expandedBox || isClosingFullscreen) return;
     if (window.history.state?.view === "box") {
@@ -370,7 +401,6 @@ export default function AiEntryTab({ onSaved }) {
     triggerCloseFullscreenVisual();
   }
 
-  // Open Calculator and push a history state so Android Back Gesture returns to Box Editor
   function openCalculator() {
     fullscreenTextareaRef.current?.blur();
     if (document.activeElement instanceof HTMLElement) {
@@ -381,7 +411,6 @@ export default function AiEntryTab({ onSaved }) {
     setCalcOpen(true);
   }
 
-  // Close Calculator via X / Close / Insert / Escape (clears value & pops history)
   function closeCalculator() {
     setCalcExpr("");
     if (window.history.state?.view === "calc") {
@@ -391,19 +420,31 @@ export default function AiEntryTab({ onSaved }) {
     setCalcOpen(false);
   }
 
-  // Intercept Android Edge-Swipe Back Gesture for Calculator & Fullscreen Box Editor
+  function closeScanModal() {
+    if (!scanModal) return;
+    if (window.history.state?.view === "scanModal") {
+      window.history.back();
+      return;
+    }
+    setScanModal(null);
+  }
+
+  // Intercept Android Edge-Swipe Back Gesture for Calculator, Scan Modal & Box Editor
   useEffect(() => {
     function handlePopState(e) {
       const state = e.state;
 
-      // Layer 3 -> Layer 2: Back from Calculator returns to Fullscreen Box Editor
       if (calcOpenRef.current && state?.view !== "calc") {
         setCalcExpr("");
         setCalcOpen(false);
         return;
       }
 
-      // Layer 2 -> Layer 1: Back from Box Editor returns to AI Entry Tab
+      if (scanModalOpenRef.current && state?.view !== "scanModal") {
+        setScanModal(null);
+        return;
+      }
+
       if (
         expandedBoxRef.current &&
         state?.view !== "box" &&
@@ -442,7 +483,7 @@ export default function AiEntryTab({ onSaved }) {
     };
   }, [expandedBox]);
 
-  // Focus textarea ONLY when a box first opens (never re-runs when calcOpen changes)
+  // Focus textarea ONLY when a box first opens
   useEffect(() => {
     if (!expandedBox) return;
 
@@ -464,15 +505,27 @@ export default function AiEntryTab({ onSaved }) {
     };
   }, [expandedBox]);
 
+  // Lock background scroll while Scan Modal is open
+  useEffect(() => {
+    if (!scanModal) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [Boolean(scanModal)]);
+
   // Keyboard shortcuts (Escape + PC numpad while calculator is open)
   useEffect(() => {
-    if (!expandedBox) return;
+    if (!expandedBox && !scanModal) return;
 
     function handleKeyDown(e) {
       if (e.key === "Escape") {
         if (calcOpen) {
           closeCalculator();
-        } else {
+        } else if (scanModal) {
+          closeScanModal();
+        } else if (expandedBox) {
           closeFullscreenBox();
         }
         return;
@@ -498,9 +551,8 @@ export default function AiEntryTab({ onSaved }) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [expandedBox, calcOpen, calcExpr]);
+  }, [expandedBox, scanModal, calcOpen, calcExpr]);
 
-  // Append newly scanned lines into the chosen textarea (with Undo snapshot)
   function appendLinesToBox(boxKey, lines, stripPreviousBlock = "") {
     const setter = boxSetters[boxKey] || setExpensePhonePe;
     const currentVal = boxValues[boxKey] || "";
@@ -518,12 +570,153 @@ export default function AiEntryTab({ onSaved }) {
     return block;
   }
 
-  // Send compressed image to /api/scan-receipt (used by initial scan AND Redo Scan)
-  async function runReceiptScan({
+  // Call Gemini Vision endpoint for an already-compressed image inside the Box-Picker Modal
+  async function executeModalScan({ base64, mimeType, previewUrl, useSplit }) {
+    setScanModal((prev) => ({
+      ...(prev || {}),
+      loading: true,
+      previewUrl,
+      base64,
+      mimeType,
+      error: "",
+    }));
+
+    try {
+      const res = await fetch("/api/scan-receipt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: base64,
+          mimeType,
+          targetBox: "auto",
+          splitItems: useSplit,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Receipt scanning failed.");
+      }
+
+      const lines = (data.lines || []).filter(Boolean);
+      const suggested = BOX_KEYS.includes(data.targetBox)
+        ? data.targetBox
+        : "expensePhonePe";
+
+      setScanModal({
+        loading: false,
+        previewUrl,
+        base64,
+        mimeType,
+        text: lines.join("\n"),
+        selectedBox: suggested,
+        suggestedBox: suggested,
+        detectedDate: data.detectedDate || "",
+        summary: data.summary || "Receipt scanned.",
+        error:
+          lines.length === 0
+            ? data.summary || "No transaction lines detected in this image."
+            : "",
+      });
+    } catch (err) {
+      setScanModal((prev) => ({
+        ...(prev || {}),
+        loading: false,
+        previewUrl,
+        base64,
+        mimeType,
+        text: prev?.text || "",
+        selectedBox: prev?.selectedBox || "expensePhonePe",
+        suggestedBox: prev?.suggestedBox || "expensePhonePe",
+        detectedDate: prev?.detectedDate || "",
+        summary: "",
+        error: err.message || "Failed to scan receipt with Gemini AI.",
+      }));
+    }
+  }
+
+  // Open the Scan & Box-Picker Modal (used by Android Share, Smart Scan Bill, and Ctrl+V)
+  async function startModalScan(file) {
+    if (!file) return;
+    setErrorMsg("");
+    setSuccessMsg("");
+
+    if (!scanModalOpenRef.current) {
+      window.history.pushState({ view: "scanModal" }, "");
+    }
+
+    setScanModal({
+      loading: true,
+      previewUrl: "",
+      base64: "",
+      mimeType: "image/jpeg",
+      text: "",
+      selectedBox: "expensePhonePe",
+      suggestedBox: "expensePhonePe",
+      detectedDate: "",
+      summary: "Compressing image & scanning with Gemini AI...",
+      error: "",
+    });
+
+    try {
+      const compressed = await compressImageFile(file);
+      await executeModalScan({ ...compressed, useSplit: splitItems });
+    } catch (err) {
+      setScanModal((prev) => ({
+        ...(prev || {}),
+        loading: false,
+        error:
+          err.message ||
+          "Could not decode this image. Please try another screenshot.",
+      }));
+    }
+  }
+
+  // Confirm adding the scanned result from the modal into the user's chosen box
+  function confirmAddFromScanModal() {
+    if (!scanModal) return;
+    const lines = scanModal.text
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (lines.length === 0) return;
+
+    const chosenBox = scanModal.selectedBox || "expensePhonePe";
+    const addedBlock = appendLinesToBox(chosenBox, lines);
+
+    if (
+      totalLines === 0 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(scanModal.detectedDate || "")
+    ) {
+      setDate(scanModal.detectedDate);
+    }
+
+    setLastScanPayload({
+      base64: scanModal.base64,
+      mimeType: scanModal.mimeType,
+      previewUrl: scanModal.previewUrl,
+      requestedTargetBox: chosenBox,
+      appliedBoxKey: chosenBox,
+      addedBlock,
+    });
+
+    setScanBanner({
+      previewUrl: scanModal.previewUrl,
+      summary: scanModal.summary || "Receipt lines added.",
+      boxLabel: BOX_CONFIG[chosenBox]?.title || chosenBox,
+      count: lines.length,
+    });
+
+    closeScanModal();
+  }
+
+  // Direct scan into a specific box (when tapping Camera/Upload inside a box's header)
+  async function runDirectBoxScan({
     base64,
     mimeType,
     previewUrl,
-    targetBox = "auto",
+    targetBox,
     isRedo = false,
   }) {
     setErrorMsg("");
@@ -531,7 +724,6 @@ export default function AiEntryTab({ onSaved }) {
     setSuccessMsg("");
     setScanningBox(targetBox);
 
-    // Save payload immediately so even if the network/API fails, user can click Redo Scan
     const prevPayload = lastScanPayload;
     setLastScanPayload({
       base64,
@@ -565,28 +757,15 @@ export default function AiEntryTab({ onSaved }) {
           data.summary || "Could not detect any transaction in that image."
         );
       } else {
-        const chosenBox = data.targetBox || "expensePhonePe";
+        const chosenBox = data.targetBox || targetBox;
+        const stripBlock =
+          isRedo &&
+          prevPayload?.addedBlock &&
+          prevPayload?.appliedBoxKey === chosenBox
+            ? prevPayload.addedBlock
+            : "";
 
-        // If Redo Scan put lines in a different box earlier, strip them from the old box too
-        let stripFromChosen = "";
-        if (isRedo && prevPayload?.addedBlock && prevPayload?.appliedBoxKey) {
-          if (prevPayload.appliedBoxKey === chosenBox) {
-            stripFromChosen = prevPayload.addedBlock;
-          } else {
-            const oldKey = prevPayload.appliedBoxKey;
-            const oldVal = boxValues[oldKey] || "";
-            if (oldVal.endsWith(prevPayload.addedBlock)) {
-              pushUndoSnapshot(oldKey, oldVal);
-              boxSetters[oldKey](
-                oldVal
-                  .slice(0, oldVal.length - prevPayload.addedBlock.length)
-                  .trimEnd()
-              );
-            }
-          }
-        }
-
-        const addedBlock = appendLinesToBox(chosenBox, data.lines, stripFromChosen);
+        const addedBlock = appendLinesToBox(chosenBox, data.lines, stripBlock);
 
         if (totalLines === 0 && /^\d{4}-\d{2}-\d{2}$/.test(data.detectedDate)) {
           setDate(data.detectedDate);
@@ -616,16 +795,12 @@ export default function AiEntryTab({ onSaved }) {
     }
   }
 
-  async function scanReceiptFile(file, targetBox = "auto") {
-    if (!file || !file.type.startsWith("image/")) {
-      setErrorMsg("Please select a valid image file.");
-      return;
-    }
-
+  async function scanDirectIntoBox(file, targetBox) {
+    if (!file) return;
     setScanningBox(targetBox);
     try {
       const compressed = await compressImageFile(file);
-      await runReceiptScan({ ...compressed, targetBox, isRedo: false });
+      await runDirectBoxScan({ ...compressed, targetBox, isRedo: false });
     } catch (err) {
       setErrorMsg(err.message || "Could not process image.");
       setScanningBox(null);
@@ -634,16 +809,28 @@ export default function AiEntryTab({ onSaved }) {
 
   async function handleRedoScan() {
     if (!lastScanPayload || scanningBox) return;
-    await runReceiptScan({
+    await runDirectBoxScan({
       base64: lastScanPayload.base64,
       mimeType: lastScanPayload.mimeType,
       previewUrl: lastScanPayload.previewUrl,
-      targetBox: lastScanPayload.requestedTargetBox || "auto",
+      targetBox:
+        lastScanPayload.appliedBoxKey ||
+        lastScanPayload.requestedTargetBox ||
+        "expensePhonePe",
       isRedo: true,
     });
   }
 
-  scanReceiptRef.current = scanReceiptFile;
+  startModalScanRef.current = startModalScan;
+  scanDirectRef.current = scanDirectIntoBox;
+
+  // Pick up shared screenshot forwarded from App.jsx -> opens Box-Picker Modal
+  useEffect(() => {
+    if (!pendingSharedFile?.file) return;
+    const { file } = pendingSharedFile;
+    onSharedFileHandled?.();
+    startModalScanRef.current?.(file);
+  }, [pendingSharedFile]);
 
   function triggerPicker(boxKey, useCamera = false) {
     activeTargetRef.current = boxKey;
@@ -656,41 +843,14 @@ export default function AiEntryTab({ onSaved }) {
 
   function handleFilePicked(e) {
     const file = e.target.files?.[0];
-    if (file) {
-      scanReceiptFile(file, activeTargetRef.current);
+    if (!file) return;
+
+    if (activeTargetRef.current === "auto") {
+      startModalScan(file);
+    } else {
+      scanDirectIntoBox(file, activeTargetRef.current);
     }
   }
-
-  // Auto-read shared screenshot when launched via Android Share Sheet
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("shared") !== "1") return;
-
-    window.history.replaceState(
-      window.history.state || { view: "tab", tab: "entry" },
-      "",
-      "/"
-    );
-
-    (async () => {
-      if (!("caches" in window)) return;
-      try {
-        const cache = await caches.open(SHARE_CACHE);
-        const cachedRes = await cache.match(SHARED_IMAGE_KEY);
-        if (!cachedRes) return;
-
-        const blob = await cachedRes.blob();
-        await cache.delete(SHARED_IMAGE_KEY);
-
-        const sharedFile = new File([blob], "shared-receipt.jpg", {
-          type: blob.type || "image/jpeg",
-        });
-        await scanReceiptRef.current?.(sharedFile, "auto");
-      } catch (err) {
-        setErrorMsg(`Could not load shared image: ${err.message}`);
-      }
-    })();
-  }, []);
 
   // PC Convenience: Paste screenshot anywhere with Ctrl+V
   useEffect(() => {
@@ -702,7 +862,11 @@ export default function AiEntryTab({ onSaved }) {
           const file = item.getAsFile();
           if (file) {
             e.preventDefault();
-            scanReceiptRef.current?.(file, expandedBox || "auto");
+            if (expandedBoxRef.current) {
+              scanDirectRef.current?.(file, expandedBoxRef.current);
+            } else {
+              startModalScanRef.current?.(file);
+            }
             break;
           }
         }
@@ -710,7 +874,7 @@ export default function AiEntryTab({ onSaved }) {
     }
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [expandedBox]);
+  }, []);
 
   function fillDemo() {
     pushUndoSnapshot("expensePhonePe", expensePhonePe);
@@ -728,7 +892,6 @@ export default function AiEntryTab({ onSaved }) {
     setLastFailedAction(null);
   }
 
-  // Analyze (also called by Redo Analyze button)
   async function runAnalyze() {
     setErrorMsg("");
     setLastFailedAction(null);
@@ -853,7 +1016,6 @@ export default function AiEntryTab({ onSaved }) {
       return `${currentVal}\n${val} `;
     });
 
-    // Clear value and pop calculator history cleanly
     closeCalculator();
   }
 
@@ -974,6 +1136,237 @@ export default function AiEntryTab({ onSaved }) {
     ? Boolean(boxValues[expandedBox]?.length)
     : false;
 
+  // Shared / Smart Receipt Scan Modal (lets user pick which box to add results to)
+  const scanModalOverlay = scanModal
+    ? createPortal(
+        <div className="fixed inset-0 h-[100dvh] z-[120] bg-slate-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-backdrop-in">
+          <div className="w-full sm:max-w-xl max-h-[94dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-fullscreen-in">
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-violet-600 text-white flex items-center justify-center shadow-md shadow-blue-600/25 shrink-0">
+                  <ScanLine className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-base font-extrabold leading-tight truncate">
+                    AI Receipt Scan Result
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {scanModal.loading
+                      ? "Reading bill with Gemini AI..."
+                      : scanModal.summary || "Choose a box to add these lines"}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeScanModal}
+                aria-label="Close scan modal"
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-4">
+              {/* Preview Strip + Redo Scan / Split Toggle */}
+              <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-3 min-w-0">
+                  {scanModal.previewUrl ? (
+                    <img
+                      src={scanModal.previewUrl}
+                      alt="Receipt preview"
+                      className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl bg-slate-200 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                      <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={splitItems}
+                        disabled={scanModal.loading}
+                        onChange={(e) => {
+                          const nextSplit = e.target.checked;
+                          setSplitItems(nextSplit);
+                          if (scanModal.base64) {
+                            executeModalScan({
+                              base64: scanModal.base64,
+                              mimeType: scanModal.mimeType,
+                              previewUrl: scanModal.previewUrl,
+                              useSplit: nextSplit,
+                            });
+                          }
+                        }}
+                        className="rounded accent-blue-600 w-3.5 h-3.5 cursor-pointer"
+                      />
+                      <span>Itemized products + charges</span>
+                    </label>
+                    {scanModal.detectedDate && (
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        Bill date: {scanModal.detectedDate}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {scanModal.base64 && (
+                  <button
+                    type="button"
+                    disabled={scanModal.loading}
+                    onClick={() =>
+                      executeModalScan({
+                        base64: scanModal.base64,
+                        mimeType: scanModal.mimeType,
+                        previewUrl: scanModal.previewUrl,
+                        useSplit: splitItems,
+                      })
+                    }
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 disabled:opacity-50 text-xs font-bold cursor-pointer shrink-0 transition-colors"
+                  >
+                    <RotateCw
+                      className={`w-3.5 h-3.5 ${
+                        scanModal.loading ? "animate-spin" : ""
+                      }`}
+                    />
+                    <span>Redo</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Scanning Loading State */}
+              {scanModal.loading ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+                  <Loader2 className="w-9 h-9 animate-spin text-blue-600" />
+                  <div>
+                    <p className="text-sm font-bold">
+                      Extracting items &amp; amounts...
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Reading product names, pack sizes, and extra charges
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {scanModal.error && (
+                    <div className="flex items-center gap-2 text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3.5 py-2.5 rounded-xl">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{scanModal.error}</span>
+                    </div>
+                  )}
+
+                  {/* Editable Extracted Lines */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Extracted Entries ({countLines(scanModal.text)})
+                      </label>
+                      <span className="text-[11px] text-slate-400">
+                        Editable before adding
+                      </span>
+                    </div>
+                    <textarea
+                      value={scanModal.text}
+                      onChange={(e) =>
+                        setScanModal((prev) => ({
+                          ...prev,
+                          text: e.target.value,
+                        }))
+                      }
+                      placeholder="Scanned transaction lines will appear here..."
+                      className="w-full min-h-[135px] p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-mono leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-y"
+                    />
+                  </div>
+
+                  {/* Destination Box Picker Options */}
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                      Add scan result to which box?
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {BOX_KEYS.map((key) => {
+                        const cfg = BOX_CONFIG[key];
+                        const Icon = cfg.Icon;
+                        const isSelected = scanModal.selectedBox === key;
+                        const isAiPick = scanModal.suggestedBox === key;
+
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() =>
+                              setScanModal((prev) => ({
+                                ...prev,
+                                selectedBox: key,
+                              }))
+                            }
+                            className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-all active:scale-[0.98] ${
+                              key === "transfers" ? "col-span-2" : ""
+                            } ${
+                              isSelected
+                                ? cfg.selectedBorder
+                                : "border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 hover:border-slate-300 dark:hover:border-slate-700"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${cfg.iconBg}`}
+                              >
+                                <Icon className="w-3.5 h-3.5" />
+                              </span>
+                              <span className="text-xs sm:text-sm font-bold truncate">
+                                {cfg.title}
+                              </span>
+                            </div>
+
+                            {isAiPick && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-600/15 text-blue-600 dark:text-blue-400 shrink-0">
+                                AI Pick
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Modal Footer Actions */}
+            <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex items-center gap-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] shrink-0">
+              <button
+                type="button"
+                onClick={closeScanModal}
+                className="px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-bold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+              >
+                Discard
+              </button>
+              <button
+                type="button"
+                disabled={scanModal.loading || countLines(scanModal.text) === 0}
+                onClick={confirmAddFromScanModal}
+                className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:brightness-110 disabled:opacity-45 text-white text-xs sm:text-sm font-bold shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
+              >
+                <PlusCircle className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  Add to{" "}
+                  {BOX_CONFIG[scanModal.selectedBox]?.title || "Selected Box"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )
+    : null;
+
   // Fullscreen Note Editor + Fullscreen Calculator rendered via Portal into document.body
   const fullscreenOverlay =
     expandedBox && activeFullCfg
@@ -1037,7 +1430,7 @@ export default function AiEntryTab({ onSaved }) {
                   </button>
                 </div>
 
-                {/* Row 2: Undo, Clear & Scan/Upload Action Bar (All 5 Boxes) */}
+                {/* Row 2: Undo, Clear & Scan/Upload Action Bar */}
                 <div className="px-3.5 sm:px-6 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/70 flex items-center justify-between gap-2 shrink-0">
                   <div className="flex items-center gap-2">
                     <button
@@ -1134,7 +1527,6 @@ export default function AiEntryTab({ onSaved }) {
                     className="w-full flex-1 min-h-0 p-4 sm:p-5 pb-20 rounded-2xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-lg sm:text-2xl leading-relaxed font-mono placeholder:text-slate-400/70 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
                   />
 
-                  {/* FLOATING CALCULATOR LAUNCH BUTTON */}
                   {!calcOpen && (
                     <button
                       type="button"
@@ -1151,11 +1543,10 @@ export default function AiEntryTab({ onSaved }) {
               </div>
             </div>
 
-            {/* FULLSCREEN CALCULATOR OVERLAY (Zero phone keyboard, auto-clears on close) */}
+            {/* FULLSCREEN CALCULATOR OVERLAY */}
             {calcOpen && (
               <div className="fixed inset-0 h-[100dvh] z-[110] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col animate-fullscreen-in select-none">
                 <div className="flex-1 flex flex-col max-w-lg w-full mx-auto h-full min-h-0 p-4 sm:p-6 pb-[max(1rem,env(safe-area-inset-bottom))]">
-                  {/* Calculator Header */}
                   <div className="flex items-center justify-between gap-3 pb-3 shrink-0">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-600/25 shrink-0">
@@ -1181,7 +1572,6 @@ export default function AiEntryTab({ onSaved }) {
                     </button>
                   </div>
 
-                  {/* Oversized Display Screen */}
                   <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 mb-4 shadow-xs flex flex-col justify-end items-end min-h-[135px] sm:min-h-[160px] font-mono shrink-0">
                     <div className="w-full text-right text-xl sm:text-2xl text-slate-500 dark:text-slate-400 break-all leading-snug min-h-[32px]">
                       {calcExpr
@@ -1193,7 +1583,6 @@ export default function AiEntryTab({ onSaved }) {
                     </div>
                   </div>
 
-                  {/* Full-Height Big Keypad */}
                   <div className="flex-1 min-h-0 grid grid-cols-4 grid-rows-5 gap-2.5 sm:gap-3">
                     {[
                       {
@@ -1281,7 +1670,6 @@ export default function AiEntryTab({ onSaved }) {
                     ))}
                   </div>
 
-                  {/* Bottom Action Row */}
                   <div className="mt-4 flex items-center gap-3 shrink-0">
                     <button
                       type="button"
@@ -1351,16 +1739,12 @@ export default function AiEntryTab({ onSaved }) {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={Boolean(scanningBox)}
+                disabled={Boolean(scanningBox) || Boolean(scanModal?.loading)}
                 onClick={() => triggerPicker("auto", false)}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white shadow-sm shadow-blue-600/25 cursor-pointer transition-all active:scale-95"
               >
-                {scanningBox === "auto" ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ScanLine className="w-3.5 h-3.5" />
-                )}
-                {scanningBox === "auto" ? "Scanning..." : "Smart Scan Bill"}
+                <ScanLine className="w-3.5 h-3.5" />
+                <span>Smart Scan Bill</span>
               </button>
 
               <button
@@ -1484,7 +1868,7 @@ export default function AiEntryTab({ onSaved }) {
           "min-h-[95px]"
         )}
 
-        {/* Submit Bar & Status Alerts (with Retry/Redo on failure) */}
+        {/* Submit Bar & Status Alerts */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
@@ -1557,6 +1941,7 @@ export default function AiEntryTab({ onSaved }) {
       </form>
 
       {fullscreenOverlay}
+      {scanModalOverlay}
 
       {/* AI Parsed Preview & Confirm Section (with Redo Analyze) */}
       {previewRows.length > 0 && (

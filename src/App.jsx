@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
   CalendarDays,
@@ -22,6 +22,9 @@ import AiEntryTab from "./components/AiEntryTab";
 import StatisticsTab from "./components/StatisticsTab";
 import HistoryTab from "./components/HistoryTab";
 
+const SHARE_CACHE = "expense-ai-share-cache";
+const SHARED_IMAGE_KEY = "/shared-receipt-image";
+
 const TABS = [
   { id: "dashboard", label: "Dashboard", shortLabel: "Dash", Icon: LayoutDashboard },
   { id: "reports", label: "Reports", shortLabel: "Reports", Icon: CalendarDays },
@@ -34,11 +37,19 @@ export default function App() {
   // Always open on Dashboard first, UNLESS launched via Android Share Target
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("shared") === "1" || params.get("tab") === "entry") {
+    if (
+      params.get("shared") === "1" ||
+      params.get("share_error") === "1" ||
+      params.get("tab") === "entry"
+    ) {
       return "entry";
     }
     return "dashboard";
   });
+
+  const [pendingSharedFile, setPendingSharedFile] = useState(null);
+  const [shareError, setShareError] = useState("");
+  const readingShareRef = useRef(false);
 
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -55,6 +66,75 @@ export default function App() {
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
   });
 
+  // Check Cache Storage for any screenshot shared from Android Share Sheet
+  async function checkPendingSharedImage() {
+    if (readingShareRef.current || !("caches" in window)) return;
+    readingShareRef.current = true;
+
+    try {
+      const cache = await caches.open(SHARE_CACHE);
+      const cacheUrl = new URL(SHARED_IMAGE_KEY, window.location.origin).href;
+      const cachedRes =
+        (await cache.match(cacheUrl)) || (await cache.match(SHARED_IMAGE_KEY));
+
+      if (cachedRes) {
+        const blob = await cachedRes.blob();
+        await cache.delete(cacheUrl);
+        await cache.delete(SHARED_IMAGE_KEY);
+
+        if (blob.size > 0) {
+          const mimeType =
+            blob.type && blob.type.startsWith("image/")
+              ? blob.type
+              : "image/jpeg";
+          const file = new File([blob], "shared-receipt.jpg", {
+            type: mimeType,
+          });
+          setShareError("");
+          setActiveTab("entry");
+          setPendingSharedFile({ file, id: Date.now() });
+        } else {
+          setShareError(
+            "Shared screenshot was empty. Try uploading via Smart Scan Bill."
+          );
+        }
+      }
+    } catch (err) {
+      console.error("Failed to read shared cache:", err);
+      setShareError("Could not read shared screenshot. Try Smart Scan Bill.");
+    } finally {
+      const params = new URLSearchParams(window.location.search);
+      if (
+        params.has("shared") ||
+        params.has("tab") ||
+        params.has("share_error")
+      ) {
+        if (params.get("share_error") === "1") {
+          setShareError(
+            "Could not capture the shared image. Try uploading via Smart Scan Bill."
+          );
+        }
+        window.history.replaceState({ view: "tab", tab: "entry" }, "", "/");
+      }
+      readingShareRef.current = false;
+    }
+  }
+
+  // Run share check on initial launch AND whenever app comes back to foreground
+  useEffect(() => {
+    checkPendingSharedImage();
+
+    function handleVisibility() {
+      if (document.visibilityState === "visible") {
+        checkPendingSharedImage();
+      }
+    }
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () =>
+      document.removeEventListener("visibilitychange", handleVisibility);
+  }, []);
+
   // Sync base history state & handle Android back gesture across tabs
   useEffect(() => {
     if (!window.history.state?.view) {
@@ -63,8 +143,14 @@ export default function App() {
 
     function handlePopState(e) {
       const state = e.state;
-      // Ignore pops handled by AiEntryTab overlays (box / calculator)
-      if (state?.view === "box" || state?.view === "calc") return;
+      // Ignore pops handled by AiEntryTab overlays (box / calculator / scanModal)
+      if (
+        state?.view === "box" ||
+        state?.view === "calc" ||
+        state?.view === "scanModal"
+      ) {
+        return;
+      }
 
       if (state?.view === "tab" && state.tab) {
         setActiveTab(state.tab);
@@ -81,7 +167,6 @@ export default function App() {
     if (nextTab === activeTab) return;
 
     if (nextTab === "dashboard") {
-      // Pop back cleanly if we arrived here from Dashboard
       if (window.history.state?.pushedFromDashboard) {
         window.history.back();
         return;
@@ -101,7 +186,9 @@ export default function App() {
         {
           view: "tab",
           tab: nextTab,
-          pushedFromDashboard: Boolean(window.history.state?.pushedFromDashboard),
+          pushedFromDashboard: Boolean(
+            window.history.state?.pushedFromDashboard
+          ),
         },
         ""
       );
@@ -165,7 +252,9 @@ export default function App() {
       const insertedCount = await resetToDemoData(db);
       setDemoVersion((v) => v + 1);
       await loadTransactions();
-      showToast(`History cleared! Loaded ${insertedCount} demo entries (3 months).`);
+      showToast(
+        `History cleared! Loaded ${insertedCount} demo entries (3 months).`
+      );
     } catch (err) {
       alert(err.message || "Failed to reset demo data.");
     } finally {
@@ -270,7 +359,9 @@ export default function App() {
               className="p-2 sm:p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer transition-all duration-200 active:scale-95"
             >
               <RefreshCw
-                className={`w-4 h-4 ${refreshing ? "animate-spin text-blue-500" : ""}`}
+                className={`w-4 h-4 ${
+                  refreshing ? "animate-spin text-blue-500" : ""
+                }`}
               />
             </button>
 
@@ -334,7 +425,15 @@ export default function App() {
             onDelete={handleDelete}
           />
         )}
-        {activeTab === "entry" && <AiEntryTab onSaved={() => loadTransactions()} />}
+        {activeTab === "entry" && (
+          <AiEntryTab
+            onSaved={() => loadTransactions()}
+            pendingSharedFile={pendingSharedFile}
+            onSharedFileHandled={() => setPendingSharedFile(null)}
+            shareError={shareError}
+            onClearShareError={() => setShareError("")}
+          />
+        )}
         {activeTab === "statistics" && (
           <StatisticsTab transactions={transactions} />
         )}
