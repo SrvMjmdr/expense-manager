@@ -80,13 +80,18 @@ Default Date: ${date} (use this YYYY-MM-DD date unless a line explicitly states 
 STRICT RULES:
 1. Accounts must ONLY be "PhonePe", "Wallet", or "Cash" (or "" when unused).
 2. EXPENSE boxes:
-   - Format per line: "<amount> <short description>"
+   - Format per line: "<amount> <optional pack size & qty> <product name or short description>"
    - transaction_type MUST be "expense".
    - PhonePe Expense box -> from_account = "PhonePe", to_account = "".
    - Wallet Expense box -> from_account = "Wallet", to_account = "".
    - Choose the best Category from: Food, Travel, Personal Care, Household, Recharge, Medicine, Groceries, Clothing, Furniture, Entertainment, Gift, Other.
-   - Create a concise, clean Title-Case transaction_name (e.g., "500 mobile recharge" -> "Mobile Recharge"; "150 sensodyne" -> "Sensodyne"; "30 rail" -> "Rail"; "80 maggie" -> "Maggie").
-   - Write a clear, natural transaction_description (e.g., "Bought Sensodyne toothpaste via PhonePe", "Train travel fare").
+     (Use "Food" for snacks/chips/chocolates/peanut butter/noodles/drinks; "Groceries" for staples/vegetables/milk; "Other" for delivery/handling/platform/tax charges.)
+   - Create a concise, clean Title-Case transaction_name:
+     * "168 350g x 1 Pintola Dark Chocolate Creamy Peanut Butter" -> "Pintola Peanut Butter"
+     * "20 78.9g x 1 Kurkure Schezwan Chutney Crisps" -> "Kurkure Crisps"
+     * "38 42g x 2 Bingo Cheese Nachos with Free Dip" -> "Bingo Cheese Nachos"
+     * "30 online handling/delivery charges" -> "Delivery & Handling Charges"
+   - Write a complete transaction_description that PRESERVES the full product name, pack size, and quantity when present (e.g. "Bought Pintola Dark Chocolate Creamy Peanut Butter (350g x 1) via PhonePe", "Bought Bingo Cheese Nachos with Free Dip (42g x 2) via PhonePe", "Online handling and delivery charges via PhonePe").
 3. INCOME boxes:
    - Format per line: "<amount> <short description>"
    - transaction_type MUST be "income".

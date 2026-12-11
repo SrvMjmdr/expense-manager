@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
+  CalendarDays,
   Sparkles,
   BarChart3,
   History,
@@ -16,20 +17,21 @@ import {
 import { db } from "./supabaseClient";
 import { resetToDemoData } from "./utils/demoData";
 import DashboardTab from "./components/DashboardTab";
+import ReportsTab from "./components/ReportsTab";
 import AiEntryTab from "./components/AiEntryTab";
 import StatisticsTab from "./components/StatisticsTab";
 import HistoryTab from "./components/HistoryTab";
 
 const TABS = [
-  { id: "dashboard", label: "Dashboard", shortLabel: "Dashboard", Icon: LayoutDashboard },
+  { id: "dashboard", label: "Dashboard", shortLabel: "Dash", Icon: LayoutDashboard },
+  { id: "reports", label: "Reports", shortLabel: "Reports", Icon: CalendarDays },
   { id: "entry", label: "AI Entry", shortLabel: "AI Entry", Icon: Sparkles },
   { id: "statistics", label: "Statistics", shortLabel: "Stats", Icon: BarChart3 },
   { id: "history", label: "History", shortLabel: "History", Icon: History },
 ];
 
 export default function App() {
-  // Always open on Dashboard first
-  // Always open on Dashboard, EXCEPT when launched via Android "Share -> ExpenseAI"
+  // Always open on Dashboard first, UNLESS launched via Android Share Target
   const [activeTab, setActiveTab] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("shared") === "1" || params.get("tab") === "entry") {
@@ -37,6 +39,7 @@ export default function App() {
     }
     return "dashboard";
   });
+
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -160,13 +163,13 @@ export default function App() {
               <h1 className="text-base sm:text-lg font-bold tracking-tight leading-tight">
                 Expense<span className="text-blue-600 dark:text-blue-400">AI</span>
               </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight hidden sm:block">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight hidden lg:block">
                 PhonePe · Wallet · Cash
               </p>
             </div>
           </button>
 
-          {/* Desktop 4-Tab Pill Navigation */}
+          {/* Desktop 5-Tab Pill Navigation */}
           <nav className="hidden md:flex items-center gap-1 p-1 rounded-2xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/70 dark:border-slate-700/70">
             {TABS.map(({ id, label, Icon }) => {
               const active = activeTab === id;
@@ -174,7 +177,7 @@ export default function App() {
                 <button
                   key={id}
                   onClick={() => setActiveTab(id)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-200 ${
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs lg:text-sm font-semibold cursor-pointer transition-all duration-200 ${
                     active
                       ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm scale-[1.01]"
                       : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/50 dark:hover:bg-slate-700/50"
@@ -225,12 +228,12 @@ export default function App() {
               {darkMode ? (
                 <>
                   <Sun className="w-4 h-4 text-amber-400" />
-                  <span className="hidden sm:inline">Light</span>
+                  <span className="hidden xl:inline">Light</span>
                 </>
               ) : (
                 <>
                   <Moon className="w-4 h-4 text-indigo-500" />
-                  <span className="hidden sm:inline">Dark</span>
+                  <span className="hidden xl:inline">Dark</span>
                 </>
               )}
             </button>
@@ -241,7 +244,7 @@ export default function App() {
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-md shadow-blue-600/25 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-95"
               >
                 <Download className="w-4 h-4" />
-                <span className="hidden sm:inline">Install</span>
+                <span className="hidden lg:inline">Install</span>
               </button>
             )}
           </div>
@@ -270,6 +273,13 @@ export default function App() {
             onNavigate={setActiveTab}
           />
         )}
+        {activeTab === "reports" && (
+          <ReportsTab
+            key={demoVersion}
+            transactions={transactions}
+            onDelete={handleDelete}
+          />
+        )}
         {activeTab === "entry" && <AiEntryTab onSaved={() => loadTransactions()} />}
         {activeTab === "statistics" && (
           <StatisticsTab transactions={transactions} />
@@ -284,16 +294,16 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Floating Glass 4-Tab Dock */}
-      <nav className="md:hidden fixed bottom-3 left-3 right-3 z-30">
-        <div className="backdrop-blur-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/40 p-1.5 grid grid-cols-4 gap-1">
+      {/* Mobile Floating Glass 5-Tab Dock */}
+      <nav className="md:hidden fixed bottom-3 left-2.5 right-2.5 z-30">
+        <div className="backdrop-blur-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/40 p-1 grid grid-cols-5 gap-0.5">
           {TABS.map(({ id, shortLabel, Icon }) => {
             const active = activeTab === id;
             return (
               <button
                 key={id}
                 onClick={() => setActiveTab(id)}
-                className={`py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer transition-all duration-200 active:scale-95 ${
+                className={`py-2 px-0.5 rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer transition-all duration-200 active:scale-95 ${
                   active
                     ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
                     : "text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"

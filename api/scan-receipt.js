@@ -2,37 +2,100 @@ import { GoogleGenAI } from "@google/genai";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-const VALID_BOXES = [
-  "expensePhonePe",
-  "expenseWallet",
-  "incomePhonePe",
-  "incomeWallet",
-  "transfers",
-];
-
-const RESPONSE_SCHEMA = {
+const SCAN_SCHEMA = {
   type: "object",
   properties: {
     target_box: {
       type: "string",
-      enum: VALID_BOXES,
+      enum: [
+        "expensePhonePe",
+        "expenseWallet",
+        "incomePhonePe",
+        "incomeWallet",
+        "transfers",
+      ],
     },
     detected_date: {
       type: "string",
-      description: "YYYY-MM-DD if clearly visible on the receipt/screenshot, otherwise empty string",
+      description: "YYYY-MM-DD if clearly visible on the receipt, else empty string",
     },
-    lines: {
+    platform_or_store: {
+      type: "string",
+      description: "Store or app name if visible (Blinkit, Zepto, Flipkart, Amazon, PhonePe, etc.), else empty string",
+    },
+    is_online_order: {
+      type: "boolean",
+      description: "True for online orders (Blinkit, Zepto, Flipkart, Amazon, Swiggy, Zomato, etc.), false for offline paper receipts or UPI transfers",
+    },
+    items: {
       type: "array",
-      items: { type: "string" },
-      description: "Short entry lines formatted for the target box",
+      description: "Purchased products ONLY (exclude delivery, handling, small cart, platform, packaging, or tax fee rows). For plain UPI screenshots with no items, include 1 entry for the payment.",
+      items: {
+        type: "object",
+        properties: {
+          amount: {
+            type: "number",
+            description: "Final price paid for this item line (plain number, no currency symbol)",
+          },
+          unit_qty: {
+            type: "string",
+            description: "Pack size/weight and quantity formatted compactly like '350g x 1', '78.9g x 1', '42g x 2', '500ml x 2', or 'x 2' if only quantity is shown. Empty string if not shown.",
+          },
+          name: {
+            type: "string",
+            description: "Exact full product name with proper capitalization, or short transaction description for UPI receipts",
+          },
+          transfer_code: {
+            type: "string",
+            description: "Only for transfers: 2-letter code ('pw', 'wc', 'cw', 'wp', 'pc', 'cp'). Empty string otherwise.",
+          },
+        },
+        required: ["amount", "unit_qty", "name", "transfer_code"],
+      },
+    },
+    bill_grand_total: {
+      type: "number",
+      description: "Final Grand Total / Bill Total / Amount Paid shown at the bottom of the bill. Set to 0 if no grand total is visible in the image.",
+    },
+    extra_charges_label: {
+      type: "string",
+      description: "Short label for extra charges if bill_grand_total > sum of items (e.g. 'online handling/delivery charges', 'delivery & packaging charges', 'GST/service charges'). Empty string if none.",
     },
     summary: {
       type: "string",
-      description: "Short 4-8 word summary of what was scanned",
+      description: "Short 5-12 word status message describing what was scanned",
     },
   },
-  required: ["target_box", "detected_date", "lines", "summary"],
+  required: [
+    "target_box",
+    "detected_date",
+    "platform_or_store",
+    "is_online_order",
+    "items",
+    "bill_grand_total",
+    "extra_charges_label",
+    "summary",
+  ],
 };
+
+function formatAmt(num) {
+  const rounded = Number((Number(num) || 0).toFixed(2));
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+// Turns "350 g x 1" -> "350g x 1" and "42 g × 2" -> "42g x 2"
+function normalizeUnitQty(raw) {
+  return String(raw || "")
+    .trim()
+    .replace(/×/g, "x")
+    .replace(
+      /(\d+(?:\.\d+)?)\s+(g|gm|gms|kg|ml|l|ltr|pcs|pc|pack|packs|unit|units|tab|tabs|caps)\b/gi,
+      "$1$2"
+    )
+    .replace(/\s*x\s*/gi, " x ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -47,92 +110,141 @@ export default async function handler(req, res) {
 
   try {
     const {
-      imageBase64 = "",
+      imageBase64,
       mimeType = "image/jpeg",
       targetBox = "auto",
+      splitItems = true,
     } = req.body || {};
 
     if (!imageBase64) {
-      return res.status(400).json({ error: "No image data provided." });
+      return res.status(400).json({ error: "No image provided." });
     }
 
-    const isAuto = targetBox === "auto" || !VALID_BOXES.includes(targetBox);
-
-    const boxGuidance = isAuto
-      ? `Decide the best target_box automatically:
-- "expensePhonePe": PhonePe/GPay/Paytm/UPI "Paid to..." screenshots, online shopping orders (Blinkit, Zepto, Flipkart, Amazon, Swiggy, Zomato, BigBasket, Myntra), mobile recharges, or online utility bills.
-- "incomePhonePe": PhonePe/GPay/UPI "Received from...", bank credit alerts, cashback, refunds, or freelance payouts.
-- "expenseWallet": Physical paper shop receipts, grocery/pharmacy cash memos, handwritten bills, or train/metro/bus tickets with no UPI/online indicator.
-- "incomeWallet": Cash received notes or pocket-money receipts.
-- "transfers": Self-transfer screenshots moving money between PhonePe, Wallet, and Cash.`
-      : `The user explicitly chose target_box = "${targetBox}". You MUST return target_box = "${targetBox}" and format the lines strictly for that box.`;
+    const boxInstruction =
+      targetBox === "auto"
+        ? `Automatically choose the best target_box:
+- "expensePhonePe": Online orders (Blinkit, Zepto, Flipkart, Amazon, Swiggy, Zomato, BigBasket, Instamart, mobile recharge) or PhonePe / UPI payment sent (unless explicitly marked Cash).
+- "expenseWallet": Physical paper shop receipts, local store bills, train/metro tickets, or Cash on Delivery receipts.
+- "incomePhonePe": PhonePe / UPI "Received from", credited payment, refund, cashback, freelance payout.
+- "incomeWallet": Cash allowance or cash bonus notes.
+- "transfers": Self-transfer between PhonePe, Wallet, and Cash.`
+        : `You MUST set target_box to "${targetBox}".`;
 
     const prompt = `
-You are a receipt and payment screenshot scanner for an Indian personal expense tracker.
-Inspect the attached image (receipt, PhonePe/UPI payment screenshot, Blinkit/Zepto/Flipkart/Amazon order bill, or transaction list) and convert it into clean shorthand lines.
+You are an expert Indian receipt and order-bill extractor for a personal expense tracker.
+Examine the attached image (Blinkit, Zepto, Flipkart, Amazon, Swiggy, Zomato order screenshot, PhonePe UPI screen, or offline physical store receipt).
 
-${boxGuidance}
+${boxInstruction}
 
-LINE FORMAT RULES:
-1. For "expensePhonePe" or "expenseWallet":
-   - Format: "<amount> <short description>"
-   - Example: "245 blinkit milk, bread, eggs"
-   - Example: "190 sensodyne toothpaste"
-   - Example: "500 jio mobile recharge"
-2. For "incomePhonePe" or "incomeWallet":
-   - Format: "<amount> <short source/reason>"
-   - Example: "1500 freelance payment from client"
-   - Example: "500 allowance received"
-3. For "transfers":
-   - Format: "<amount> <2-letter code> <short reason>"
-   - Codes: p = PhonePe, w = Wallet, c = Cash (e.g., "pw" = PhonePe to Wallet, "wc" = Wallet to Cash).
-   - Example: "500 pw wallet top-up"
-
-IMPORTANT EXTRACTION RULES:
-- Use plain numbers only (no ₹ symbol, no commas, e.g. 1250 or 45.50).
-- For a SINGLE bill/invoice/order (Blinkit, Zepto, Flipkart, restaurant, shop receipt): output ONE single line using the FINAL PAID GRAND TOTAL (after discounts, GST, and delivery/handling fees) and mention the store + top 2-4 items in the description. Do NOT split a single invoice into separate item lines that fail to match the paid total.
-- ONLY output multiple lines if the screenshot is a transaction history screen showing multiple independent payments.
-- Extract detected_date in YYYY-MM-DD format if a clear date appears on the receipt/screenshot; otherwise return "".
-- If the image is NOT a receipt, bill, or payment screenshot, return an empty lines array and explain briefly in summary.
+EXTRACTION RULES:
+1. Extract EVERY visible purchased product into the "items" array in the exact order shown.
+   - "amount": the final paid price for that product line (if both MRP crossed-out price and discounted price appear, ALWAYS use the discounted/paid price).
+   - "unit_qty": extract pack size/weight/volume and quantity compactly, removing space before units:
+     Examples:
+       "350 g x 1" -> "350g x 1"
+       "78.9 g x 1" -> "78.9g x 1"
+       "42 g x 2" -> "42g x 2"
+       "Qty: 2, 500 ml" -> "500ml x 2"
+       "Qty: 3" -> "x 3"
+       If no weight or quantity is shown -> ""
+   - "name": preserve the FULL exact product name with clean Title Case (e.g. "Pintola Dark Chocolate Creamy Peanut Butter", "Kurkure Schezwan Chutney Crisps", "Bingo Cheese Nachos with Free Dip").
+2. DO NOT include fee rows (Handling charge, Delivery charge, Small cart fee, Rain surge, Platform fee, Packaging charge, GST/CGST/SGST, Tip) inside the "items" array.
+   - Instead, put the final paid total shown at the bottom of the bill in "bill_grand_total" (e.g., Grand Total / Total Paid / To Pay).
+   - If the screenshot is cropped and NO grand total is visible, set "bill_grand_total" to 0.
+   - Put a concise label in "extra_charges_label" describing the fees seen on the bill:
+     * For online orders (Blinkit/Zepto/Flipkart/etc.): use "online handling/delivery charges" (or mention specific extra fees if unusual, like "online delivery/surge charges").
+     * For offline receipts with tax/extra fees: use "GST/extra charges" or "packaging/tax charges".
+3. For plain UPI / PhonePe transfer or payment screenshots with no itemized products:
+   - Put 1 entry in "items" with amount, unit_qty: "", and clear name (e.g., "Jio Mobile Recharge" or "Freelance Payment from Client").
+   - Set "bill_grand_total" to 0 so no extra charge line is added.
+4. For transfers: set "transfer_code" to a 2-letter code (p=PhonePe, w=Wallet, c=Cash, e.g. "pw" or "wc").
+5. Extract "detected_date" in YYYY-MM-DD format ONLY if a clear date appears on the bill; otherwise "".
 `;
 
     const response = await ai.models.generateContent({
       model: "gemini-3.5-flash-lite",
       contents: [
         {
-          inlineData: {
-            mimeType,
-            data: imageBase64,
-          },
+          role: "user",
+          parts: [
+            { inlineData: { mimeType, data: imageBase64 } },
+            { text: prompt },
+          ],
         },
-        { text: prompt },
       ],
       config: {
         responseMimeType: "application/json",
-        responseJsonSchema: RESPONSE_SCHEMA,
+        responseJsonSchema: SCAN_SCHEMA,
         temperature: 0.1,
       },
     });
 
     const parsed = JSON.parse(response.text);
-    const finalBox = isAuto
-      ? VALID_BOXES.includes(parsed.target_box)
-        ? parsed.target_box
-        : "expensePhonePe"
-      : targetBox;
+    const chosenBox = targetBox === "auto" ? parsed.target_box : targetBox;
 
-    const lines = (parsed.lines || [])
-      .map((line) => String(line).trim())
-      .filter(Boolean);
+    const validItems = (parsed.items || []).filter(
+      (item) => Number(item.amount) > 0 && String(item.name || "").trim()
+    );
+
+    const itemsTotal = Number(
+      validItems
+        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+        .toFixed(2)
+    );
+    const grandTotal = Number((Number(parsed.bill_grand_total) || 0).toFixed(2));
+    const extraAmt =
+      grandTotal > 0 ? Number((grandTotal - itemsTotal).toFixed(2)) : 0;
+
+    let lines = [];
+
+    if (splitItems) {
+      // One detailed line per item: "<amount> <unit_qty> <Full Product Name>"
+      lines = validItems.map((item) => {
+        const amtStr = formatAmt(item.amount);
+        const name = String(item.name).trim();
+
+        if (chosenBox === "transfers" && item.transfer_code) {
+          return `${amtStr} ${String(item.transfer_code).trim().toLowerCase()} ${name}`;
+        }
+
+        const unitQty = normalizeUnitQty(item.unit_qty);
+        return [amtStr, unitQty, name].filter(Boolean).join(" ");
+      });
+
+      // Automatically append extra charges if Grand Total > sum of all product prices
+      if (validItems.length > 0 && extraAmt >= 0.5) {
+        const feeLabel =
+          String(parsed.extra_charges_label || "").trim() ||
+          (parsed.is_online_order
+            ? "online handling/delivery charges"
+            : "tax/extra charges");
+        lines.push(`${formatAmt(extraAmt)} ${feeLabel}`);
+      }
+    } else if (validItems.length > 0) {
+      // Single combined total line when user unchecks splitItems
+      const finalAmt = grandTotal > 0 ? grandTotal : itemsTotal;
+      const store = String(parsed.platform_or_store || "").trim();
+      const previewNames = validItems
+        .slice(0, 3)
+        .map((i) => i.name)
+        .join(", ");
+      const more = validItems.length > 3 ? ` +${validItems.length - 3} more` : "";
+      const desc = store ? `${store} - ${previewNames}${more}` : `${previewNames}${more}`;
+      lines = [`${formatAmt(finalAmt)} ${desc}`];
+    }
 
     return res.status(200).json({
-      targetBox: finalBox,
-      detectedDate: String(parsed.detected_date || "").trim(),
+      targetBox: chosenBox,
+      detectedDate: parsed.detected_date || "",
       lines,
-      summary: String(parsed.summary || "").trim(),
+      summary:
+        parsed.summary ||
+        `Extracted ${validItems.length} item(s)${
+          extraAmt >= 0.5 ? ` + ₹${formatAmt(extraAmt)} extra charges` : ""
+        }.`,
     });
   } catch (err) {
-    console.error("Gemini vision scan error:", err);
+    console.error("Receipt scan error:", err);
     return res.status(500).json({
       error: err.message || "Failed to scan receipt with Gemini AI.",
     });
