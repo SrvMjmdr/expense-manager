@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Sparkles,
   Calendar,
@@ -125,10 +126,9 @@ function evaluateExpression(rawExpr) {
       } else if (
         ch === "-" &&
         (tokens.length === 0 ||
-          typeof tokens[tokens.length - 1] === "string" &&
-            tokens[tokens.length - 1] !== ")")
+          (typeof tokens[tokens.length - 1] === "string" &&
+            tokens[tokens.length - 1] !== ")"))
       ) {
-        // Unary minus
         let num = "-";
         i++;
         while (i < cleaned.length && /[0-9.]/.test(cleaned[i])) {
@@ -144,7 +144,6 @@ function evaluateExpression(rawExpr) {
       }
     }
 
-    // Shunting-yard to RPN
     const output = [];
     const ops = [];
     const prec = { "+": 1, "-": 1, "*": 2, "/": 2 };
@@ -177,7 +176,6 @@ function evaluateExpression(rawExpr) {
       output.push(op);
     }
 
-    // Evaluate RPN
     const stack = [];
     for (const tok of output) {
       if (typeof tok === "number") {
@@ -213,8 +211,9 @@ export default function AiEntryTab({ onSaved }) {
   const [transfers, setTransfers] = useState("");
 
   // Fullscreen editor state
-  const [expandedBox, setExpandedBox] = useState(null); // boxKey | null
+  const [expandedBox, setExpandedBox] = useState(null);
   const [isClosingFullscreen, setIsClosingFullscreen] = useState(false);
+  const [viewportMetrics, setViewportMetrics] = useState(null); // { height, top }
   const fullscreenTextareaRef = useRef(null);
 
   // Floating Quick Calculator state (inside fullscreen)
@@ -222,8 +221,8 @@ export default function AiEntryTab({ onSaved }) {
   const [calcExpr, setCalcExpr] = useState("");
 
   const [splitItems, setSplitItems] = useState(true);
-  const [scanningBox, setScanningBox] = useState(null); // "auto" | boxKey | null
-  const [scanBanner, setScanBanner] = useState(null); // { previewUrl, summary, boxLabel, count }
+  const [scanningBox, setScanningBox] = useState(null);
+  const [scanBanner, setScanBanner] = useState(null);
 
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -231,7 +230,6 @@ export default function AiEntryTab({ onSaved }) {
   const [successMsg, setSuccessMsg] = useState("");
   const [previewRows, setPreviewRows] = useState([]);
 
-  // Hidden file inputs for Camera & Gallery upload
   const uploadInputRef = useRef(null);
   const cameraInputRef = useRef(null);
   const activeTargetRef = useRef("auto");
@@ -260,14 +258,12 @@ export default function AiEntryTab({ onSaved }) {
     countLines(incomeWallet) +
     countLines(transfers);
 
-  // Open a box in Fullscreen with smooth entrance transition
   function openFullscreenBox(boxKey) {
     if (expandedBox === boxKey && !isClosingFullscreen) return;
     setIsClosingFullscreen(false);
     setExpandedBox(boxKey);
   }
 
-  // Smooth exit transition before unmounting Fullscreen
   function closeFullscreenBox() {
     if (!expandedBox || isClosingFullscreen) return;
     setIsClosingFullscreen(true);
@@ -278,7 +274,32 @@ export default function AiEntryTab({ onSaved }) {
     }, 190);
   }
 
-  // Auto-focus fullscreen textarea & lock body scroll when fullscreen opens
+  // Keep fullscreen editor & floating calculator locked above the mobile virtual keyboard
+  useEffect(() => {
+    if (!expandedBox) {
+      setViewportMetrics(null);
+      return;
+    }
+
+    const updateViewport = () => {
+      if (window.visualViewport) {
+        setViewportMetrics({
+          height: Math.round(window.visualViewport.height),
+          top: Math.round(window.visualViewport.offsetTop),
+        });
+      }
+    };
+
+    updateViewport();
+    window.visualViewport?.addEventListener("resize", updateViewport);
+    window.visualViewport?.addEventListener("scroll", updateViewport);
+    return () => {
+      window.visualViewport?.removeEventListener("resize", updateViewport);
+      window.visualViewport?.removeEventListener("scroll", updateViewport);
+    };
+  }, [expandedBox]);
+
+  // Auto-focus textarea & lock background scroll when fullscreen opens
   useEffect(() => {
     if (!expandedBox) return;
 
@@ -292,7 +313,7 @@ export default function AiEntryTab({ onSaved }) {
         const len = el.value.length;
         el.setSelectionRange(len, len);
       }
-    }, 40);
+    }, 50);
 
     function handleKeyDown(e) {
       if (e.key === "Escape") {
@@ -312,14 +333,12 @@ export default function AiEntryTab({ onSaved }) {
     };
   }, [expandedBox, calcOpen]);
 
-  // Append newly scanned lines into the chosen textarea
   function appendLinesToBox(boxKey, lines) {
     const setter = boxSetters[boxKey] || setExpensePhonePe;
     const block = lines.join("\n");
     setter((prev) => (prev.trim() ? `${prev.trimEnd()}\n${block}` : block));
   }
 
-  // Core image scan handler (used by Camera, Upload, Ctrl+V Paste, and Android Share)
   async function scanReceiptFile(file, targetBox = "auto") {
     if (!file || !file.type.startsWith("image/")) {
       setErrorMsg("Please select a valid image file.");
@@ -528,8 +547,19 @@ export default function AiEntryTab({ onSaved }) {
     setSaving(false);
   }
 
-  // Quick Calculator actions inside Fullscreen
+  // Quick Calculator controls
   const calcLiveResult = evaluateExpression(calcExpr);
+
+  function toggleCalculator() {
+    setCalcOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        // Hide mobile keyboard so the calculator has full room
+        fullscreenTextareaRef.current?.blur();
+      }
+      return next;
+    });
+  }
 
   function handleCalcPress(token) {
     if (token === "C") {
@@ -556,7 +586,6 @@ export default function AiEntryTab({ onSaved }) {
 
     setter((prev) => {
       if (!prev.trim()) return `${val} `;
-      // If the last line already ends with a newline or space, append cleanly
       if (prev.endsWith("\n") || prev.endsWith(" ")) return `${prev}${val} `;
       return `${prev}\n${val} `;
     });
@@ -569,18 +598,17 @@ export default function AiEntryTab({ onSaved }) {
         const len = el.value.length;
         el.setSelectionRange(len, len);
       }
-    }, 30);
+    }, 40);
   }
 
-  // Reusable Camera + Upload buttons (stops click from triggering fullscreen)
   function BoxScanButtons({ boxKey, size = "sm" }) {
     const isBusy = scanningBox === boxKey;
-    const pad = size === "lg" ? "p-2.5" : "p-1.5";
+    const pad = size === "lg" ? "p-2" : "p-1.5";
     const iconSize = size === "lg" ? "w-4 h-4" : "w-3.5 h-3.5";
 
     return (
       <div
-        className="flex items-center gap-1.5"
+        className="flex items-center gap-1"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -609,8 +637,11 @@ export default function AiEntryTab({ onSaved }) {
     );
   }
 
-  // Reusable Entry Box Card (clicking empty space or textarea expands fullscreen)
-  function renderEntryCard(boxKey, extraHeaderContent = null, minHeight = "min-h-[115px]") {
+  function renderEntryCard(
+    boxKey,
+    extraHeaderContent = null,
+    minHeight = "min-h-[115px]"
+  ) {
     const cfg = BOX_CONFIG[boxKey];
     const { Icon } = cfg;
     const val = boxValues[boxKey];
@@ -679,9 +710,249 @@ export default function AiEntryTab({ onSaved }) {
   const activeFullCfg = expandedBox ? BOX_CONFIG[expandedBox] : null;
   const ActiveFullIcon = activeFullCfg?.Icon;
 
+  // Rendered into document.body via Portal so it always sits above header & bottom nav
+  const fullscreenOverlay =
+    expandedBox && activeFullCfg
+      ? createPortal(
+          <div
+            style={
+              viewportMetrics
+                ? {
+                    height: `${viewportMetrics.height}px`,
+                    top: `${viewportMetrics.top}px`,
+                  }
+                : undefined
+            }
+            className={`fixed inset-x-0 top-0 h-[100dvh] z-[100] flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${
+              isClosingFullscreen
+                ? "animate-backdrop-out"
+                : "animate-backdrop-in"
+            }`}
+          >
+            <div
+              className={`flex-1 flex flex-col max-w-4xl w-full mx-auto h-full min-h-0 ${
+                isClosingFullscreen
+                  ? "animate-fullscreen-out"
+                  : "animate-fullscreen-in"
+              }`}
+            >
+              {/* Fullscreen Top Bar */}
+              <div className="px-3.5 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${activeFullCfg.iconBg}`}
+                  >
+                    {ActiveFullIcon && <ActiveFullIcon className="w-4 h-4" />}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="text-sm sm:text-lg font-extrabold truncate">
+                        {activeFullCfg.title}
+                      </h3>
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${activeFullCfg.badgeBg}`}
+                      >
+                        {countLines(boxValues[expandedBox])}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {activeFullCfg.subtitle}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {activeFullCfg.canScan && (
+                    <BoxScanButtons boxKey={expandedBox} size="lg" />
+                  )}
+                  <button
+                    type="button"
+                    onClick={closeFullscreenBox}
+                    className="flex items-center gap-1 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/25 cursor-pointer transition-all active:scale-95"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Done</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Transfer Shorthand Helper Bar */}
+              {expandedBox === "transfers" && (
+                <div className="px-3.5 sm:px-6 py-2 bg-sky-50/70 dark:bg-sky-950/30 border-b border-sky-200/60 dark:border-sky-900/50 flex items-center gap-2 overflow-x-auto text-xs shrink-0">
+                  <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
+                    Code:
+                  </span>
+                  {[
+                    { code: "pw", label: "pw (PhonePe→Wallet)" },
+                    { code: "wc", label: "wc (Wallet→Cash)" },
+                    { code: "cw", label: "cw (Cash→Wallet)" },
+                    { code: "wp", label: "wp (Wallet→PhonePe)" },
+                  ].map((item) => (
+                    <button
+                      key={item.code}
+                      type="button"
+                      onClick={() => {
+                        boxSetters.transfers((prev) =>
+                          prev && !prev.endsWith(" ") && !prev.endsWith("\n")
+                            ? `${prev} ${item.code} `
+                            : `${prev}${item.code} `
+                        );
+                        fullscreenTextareaRef.current?.focus();
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 font-semibold whitespace-nowrap hover:bg-sky-100 dark:hover:bg-sky-900/60 cursor-pointer transition-colors"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Large Fullscreen Writing Area */}
+              <div className="relative flex-1 min-h-0 flex flex-col p-3.5 sm:p-6">
+                <textarea
+                  ref={fullscreenTextareaRef}
+                  value={boxValues[expandedBox]}
+                  onChange={(e) => boxSetters[expandedBox](e.target.value)}
+                  placeholder={activeFullCfg.placeholder}
+                  className="w-full flex-1 min-h-0 p-4 sm:p-5 pb-20 rounded-2xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-lg sm:text-2xl leading-relaxed font-mono placeholder:text-slate-400/70 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
+                />
+
+                {/* FLOATING QUICK CALCULATOR POPOVER */}
+                {calcOpen && (
+                  <div className="absolute bottom-20 right-4 sm:right-6 z-20 w-[min(18.5rem,calc(100vw-2rem))] rounded-2xl backdrop-blur-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-2xl shadow-slate-950/40 p-3.5 animate-pop">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                        <Calculator className="w-3.5 h-3.5 text-blue-500" />
+                        Quick Calculator
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCalcOpen(false)}
+                        aria-label="Close calculator"
+                        className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Display Screen */}
+                    <div className="p-2.5 mb-2.5 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-right font-mono">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate min-h-[16px]">
+                        {calcExpr || "0"}
+                      </div>
+                      <div className="text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums truncate">
+                        {calcLiveResult !== null ? `= ${calcLiveResult}` : "—"}
+                      </div>
+                    </div>
+
+                    {/* Keypad */}
+                    <div className="grid grid-cols-4 gap-1.5 text-sm font-bold">
+                      {[
+                        {
+                          label: "C",
+                          val: "C",
+                          style:
+                            "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+                        },
+                        { label: "(", val: "(", style: "bg-slate-100 dark:bg-slate-800" },
+                        { label: ")", val: ")", style: "bg-slate-100 dark:bg-slate-800" },
+                        {
+                          label: "÷",
+                          val: "/",
+                          style:
+                            "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                        },
+                        { label: "7", val: "7" },
+                        { label: "8", val: "8" },
+                        { label: "9", val: "9" },
+                        {
+                          label: "×",
+                          val: "*",
+                          style:
+                            "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                        },
+                        { label: "4", val: "4" },
+                        { label: "5", val: "5" },
+                        { label: "6", val: "6" },
+                        {
+                          label: "−",
+                          val: "-",
+                          style:
+                            "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                        },
+                        { label: "1", val: "1" },
+                        { label: "2", val: "2" },
+                        { label: "3", val: "3" },
+                        {
+                          label: "+",
+                          val: "+",
+                          style:
+                            "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                        },
+                        { label: "0", val: "0" },
+                        { label: ".", val: "." },
+                        { label: "BACK", val: "BACK", isBackspace: true },
+                        { label: "=", val: "=", style: "bg-blue-600 text-white" },
+                      ].map((btn) => (
+                        <button
+                          key={btn.label}
+                          type="button"
+                          onClick={() => handleCalcPress(btn.val)}
+                          className={`h-10 rounded-xl flex items-center justify-center cursor-pointer transition-transform active:scale-90 ${
+                            btn.style ||
+                            "bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100"
+                          }`}
+                        >
+                          {btn.isBackspace ? (
+                            <Delete className="w-4 h-4" />
+                          ) : (
+                            btn.label
+                          )}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Insert Result Button */}
+                    <button
+                      type="button"
+                      disabled={!calcLiveResult && !calcExpr.trim()}
+                      onClick={insertCalcResultIntoBox}
+                      className="mt-2.5 w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                    >
+                      <CornerDownLeft className="w-3.5 h-3.5" />
+                      Insert {calcLiveResult ? calcLiveResult : "Number"} into
+                      Box
+                    </button>
+                  </div>
+                )}
+
+                {/* FLOATING CALCULATOR ICON (Always visible above keyboard) */}
+                <button
+                  type="button"
+                  onClick={toggleCalculator}
+                  title="Quick Calculator"
+                  aria-label="Quick Calculator"
+                  className={`absolute bottom-6 right-6 sm:bottom-8 sm:right-8 z-20 w-14 h-14 rounded-2xl flex items-center justify-center shadow-xl cursor-pointer transition-all duration-200 hover:scale-105 active:scale-95 ${
+                    calcOpen
+                      ? "bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900"
+                      : "bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-blue-600/40"
+                  }`}
+                >
+                  {calcOpen ? (
+                    <X className="w-6 h-6" />
+                  ) : (
+                    <Calculator className="w-6 h-6" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
     <div className="flex flex-col gap-6">
-      {/* Hidden File Inputs shared across all boxes */}
       <input
         ref={uploadInputRef}
         type="file"
@@ -871,206 +1142,7 @@ export default function AiEntryTab({ onSaved }) {
         </div>
       </form>
 
-      {/* FULLSCREEN BOX EDITOR OVERLAY (with Floating Quick Calculator) */}
-      {expandedBox && activeFullCfg && (
-        <div
-          className={`fixed inset-0 h-[100dvh] z-50 flex flex-col bg-white dark:bg-slate-950 ${
-            isClosingFullscreen ? "animate-backdrop-out" : "animate-backdrop-in"
-          }`}
-        >
-          <div
-            className={`flex-1 flex flex-col max-w-4xl w-full mx-auto h-full ${
-              isClosingFullscreen
-                ? "animate-fullscreen-out"
-                : "animate-fullscreen-in"
-            }`}
-          >
-            {/* Fullscreen Top Bar */}
-            <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <span
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${activeFullCfg.iconBg}`}
-                >
-                  {ActiveFullIcon && <ActiveFullIcon className="w-5 h-5" />}
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base sm:text-lg font-extrabold truncate">
-                      {activeFullCfg.title}
-                    </h3>
-                    <span
-                      className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${activeFullCfg.badgeBg}`}
-                    >
-                      {countLines(boxValues[expandedBox])} line(s)
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {activeFullCfg.subtitle}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {activeFullCfg.canScan && (
-                  <BoxScanButtons boxKey={expandedBox} size="lg" />
-                )}
-                <button
-                  type="button"
-                  onClick={closeFullscreenBox}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/25 cursor-pointer transition-all active:scale-95"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>Done</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Transfer Shorthand Helper Bar (only shown when editing Transfers) */}
-            {expandedBox === "transfers" && (
-              <div className="px-4 sm:px-6 py-2 bg-sky-50/70 dark:bg-sky-950/30 border-b border-sky-200/60 dark:border-sky-900/50 flex items-center gap-2 overflow-x-auto text-xs shrink-0">
-                <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
-                  Quick code:
-                </span>
-                {[
-                  { code: "pw", label: "pw (PhonePe → Wallet)" },
-                  { code: "wc", label: "wc (Wallet → Cash)" },
-                  { code: "cw", label: "cw (Cash → Wallet)" },
-                  { code: "wp", label: "wp (Wallet → PhonePe)" },
-                ].map((item) => (
-                  <button
-                    key={item.code}
-                    type="button"
-                    onClick={() => {
-                      boxSetters.transfers((prev) =>
-                        prev && !prev.endsWith(" ") && !prev.endsWith("\n")
-                          ? `${prev} ${item.code} `
-                          : `${prev}${item.code} `
-                      );
-                      fullscreenTextareaRef.current?.focus();
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 font-semibold whitespace-nowrap hover:bg-sky-100 dark:hover:bg-sky-900/60 cursor-pointer transition-colors"
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Large Fullscreen Writing Area */}
-            <div className="relative flex-1 flex flex-col p-4 sm:p-6 overflow-hidden">
-              <textarea
-                ref={fullscreenTextareaRef}
-                value={boxValues[expandedBox]}
-                onChange={(e) => boxSetters[expandedBox](e.target.value)}
-                placeholder={activeFullCfg.placeholder}
-                className="w-full flex-1 p-4 sm:p-5 pb-24 rounded-2xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-lg sm:text-2xl leading-relaxed font-mono placeholder:text-slate-400/70 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
-              />
-
-              {/* FLOATING QUICK CALCULATOR POPOVER */}
-              {calcOpen && (
-                <div className="absolute bottom-20 right-4 sm:right-6 z-20 w-72 sm:w-80 rounded-2xl backdrop-blur-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-2xl shadow-slate-950/30 p-3.5 animate-pop">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                      <Calculator className="w-3.5 h-3.5 text-blue-500" />
-                      Quick Calculator
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setCalcOpen(false)}
-                      aria-label="Close calculator"
-                      className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {/* Display Screen */}
-                  <div className="p-2.5 mb-2.5 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-right font-mono">
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate min-h-[16px]">
-                      {calcExpr || "0"}
-                    </div>
-                    <div className="text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums truncate">
-                      {calcLiveResult !== null ? `= ${calcLiveResult}` : "—"}
-                    </div>
-                  </div>
-
-                  {/* Keypad */}
-                  <div className="grid grid-cols-4 gap-1.5 text-sm font-bold">
-                    {[
-                      { label: "C", val: "C", style: "bg-rose-500/15 text-rose-600 dark:text-rose-400" },
-                      { label: "(", val: "(", style: "bg-slate-100 dark:bg-slate-800" },
-                      { label: ")", val: ")", style: "bg-slate-100 dark:bg-slate-800" },
-                      { label: "÷", val: "/", style: "bg-blue-500/15 text-blue-600 dark:text-blue-400" },
-                      { label: "7", val: "7" },
-                      { label: "8", val: "8" },
-                      { label: "9", val: "9" },
-                      { label: "×", val: "*", style: "bg-blue-500/15 text-blue-600 dark:text-blue-400" },
-                      { label: "4", val: "4" },
-                      { label: "5", val: "5" },
-                      { label: "6", val: "6" },
-                      { label: "−", val: "-", style: "bg-blue-500/15 text-blue-600 dark:text-blue-400" },
-                      { label: "1", val: "1" },
-                      { label: "2", val: "2" },
-                      { label: "3", val: "3" },
-                      { label: "+", val: "+", style: "bg-blue-500/15 text-blue-600 dark:text-blue-400" },
-                      { label: "0", val: "0" },
-                      { label: ".", val: "." },
-                      { label: "BACK", val: "BACK", isBackspace: true },
-                      { label: "=", val: "=", style: "bg-blue-600 text-white" },
-                    ].map((btn) => (
-                      <button
-                        key={btn.label}
-                        type="button"
-                        onClick={() => handleCalcPress(btn.val)}
-                        className={`h-10 rounded-xl flex items-center justify-center cursor-pointer transition-transform active:scale-90 ${
-                          btn.style ||
-                          "bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100"
-                        }`}
-                      >
-                        {btn.isBackspace ? (
-                          <Delete className="w-4 h-4" />
-                        ) : (
-                          btn.label
-                        )}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Insert Result Button */}
-                  <button
-                    type="button"
-                    disabled={!calcLiveResult && !calcExpr.trim()}
-                    onClick={insertCalcResultIntoBox}
-                    className="mt-2.5 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95"
-                  >
-                    <CornerDownLeft className="w-3.5 h-3.5" />
-                    Insert {calcLiveResult ? calcLiveResult : "Number"} into Box
-                  </button>
-                </div>
-              )}
-
-              {/* FLOATING CALCULATOR TOGGLE BUTTON (Bottom-Right inside Fullscreen) */}
-              <button
-                type="button"
-                onClick={() => setCalcOpen((prev) => !prev)}
-                title="Toggle Quick Calculator"
-                aria-label="Toggle Quick Calculator"
-                className={`absolute bottom-7 right-7 sm:bottom-9 sm:right-9 z-20 w-13 h-13 rounded-2xl flex items-center justify-center shadow-xl cursor-pointer transition-all duration-200 hover:scale-105 active:scale-95 ${
-                  calcOpen
-                    ? "bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900"
-                    : "bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-blue-600/35"
-                }`}
-              >
-                {calcOpen ? (
-                  <X className="w-6 h-6" />
-                ) : (
-                  <Calculator className="w-6 h-6" />
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {fullscreenOverlay}
 
       {/* AI Parsed Preview & Confirm Section */}
       {previewRows.length > 0 && (

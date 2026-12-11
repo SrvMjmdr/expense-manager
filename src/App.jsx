@@ -141,7 +141,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen relative overflow-x-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-28 md:pb-14 transition-colors duration-300">
+    <div className="min-h-screen relative overflow-x-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-14 transition-colors duration-300">
       {/* Subtle Ambient Background Glows */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden -z-10">
         <div className="absolute -top-32 -left-24 w-96 h-96 rounded-full bg-blue-500/10 dark:bg-blue-500/15 blur-3xl" />
@@ -294,9 +294,9 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Floating Glass 5-Tab Dock */}
-      <nav className="md:hidden fixed bottom-3 left-2.5 right-2.5 z-30">
-        <div className="backdrop-blur-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/40 p-1 grid grid-cols-5 gap-0.5">
+      {/* Mobile Flush Bottom Navigation Bar (Zero Gap) */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 backdrop-blur-xl bg-white/95 dark:bg-slate-900/95 border-t border-slate-200/80 dark:border-slate-800 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.45)] pb-[env(safe-area-inset-bottom)]">
+        <div className="px-1.5 py-1.5 grid grid-cols-5 gap-1">
           {TABS.map(({ id, shortLabel, Icon }) => {
             const active = activeTab === id;
             return (
