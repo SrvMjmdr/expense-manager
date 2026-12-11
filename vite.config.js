@@ -8,14 +8,17 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
+      strategies: "injectManifest",
+      srcDir: "src",
+      filename: "sw.js",
       registerType: "autoUpdate",
       includeAssets: ["icon.svg"],
       manifest: {
-        name: "Expense Manager",
-        short_name: "Expenses",
+        name: "Expense Manager AI",
+        short_name: "ExpenseAI",
         start_url: "/",
         display: "standalone",
-        background_color: "#f1f5f9",
+        background_color: "#0f172a",
         theme_color: "#0f172a",
         icons: [
           {
@@ -25,6 +28,22 @@ export default defineConfig({
             purpose: "any maskable",
           },
         ],
+        share_target: {
+          action: "/share-target",
+          method: "POST",
+          enctype: "multipart/form-data",
+          params: {
+            title: "title",
+            text: "text",
+            url: "url",
+            files: [
+              {
+                name: "receipt",
+                accept: ["image/*", ".png", ".jpg", ".jpeg", ".webp"],
+              },
+            ],
+          },
+        },
       },
     }),
   ],

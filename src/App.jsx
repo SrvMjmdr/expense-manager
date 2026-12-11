@@ -29,7 +29,14 @@ const TABS = [
 
 export default function App() {
   // Always open on Dashboard first
-  const [activeTab, setActiveTab] = useState("dashboard");
+  // Always open on Dashboard, EXCEPT when launched via Android "Share -> ExpenseAI"
+  const [activeTab, setActiveTab] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("shared") === "1" || params.get("tab") === "entry") {
+      return "entry";
+    }
+    return "dashboard";
+  });
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

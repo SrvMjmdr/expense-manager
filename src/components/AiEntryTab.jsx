@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Sparkles,
   Calendar,
@@ -11,8 +11,16 @@ import {
   Trash2,
   Wand2,
   ArrowRight,
+  Camera,
+  ImagePlus,
+  ScanLine,
+  X,
 } from "lucide-react";
 import { db } from "../supabaseClient";
+import {
+  compressImageToBase64,
+  consumeSharedReceipt,
+} from "../utils/imageUtils";
 
 function getTodayDate() {
   return new Date().toLocaleDateString("en-CA");
@@ -24,6 +32,14 @@ function countLines(text) {
     .map((l) => l.trim())
     .filter(Boolean).length;
 }
+
+const BOX_LABELS = {
+  expensePhonePe: "PhonePe Expense",
+  expenseWallet: "Wallet Expense",
+  incomePhonePe: "PhonePe Income",
+  incomeWallet: "Wallet Income",
+  transfers: "Account Transfer",
+};
 
 export default function AiEntryTab({ onSaved }) {
   const [date, setDate] = useState(getTodayDate());
@@ -39,12 +55,119 @@ export default function AiEntryTab({ onSaved }) {
   const [successMsg, setSuccessMsg] = useState("");
   const [previewRows, setPreviewRows] = useState([]);
 
+  // Receipt / Screenshot Scanner State
+  const [scanningBox, setScanningBox] = useState(null);
+  const [scanPreviewUrl, setScanPreviewUrl] = useState("");
+  const [scanBanner, setScanBanner] = useState(null); // { box, summary, count, detectedDate }
+  const [highlightedBox, setHighlightedBox] = useState(null);
+
+  const cameraInputRef = useRef(null);
+  const galleryInputRef = useRef(null);
+  const activeScanTargetRef = useRef("auto");
+  const sharedCheckedRef = useRef(false);
+
   const totalLines =
     countLines(expensePhonePe) +
     countLines(expenseWallet) +
     countLines(incomePhonePe) +
     countLines(incomeWallet) +
     countLines(transfers);
+
+  function appendLinesToBox(boxKey, newLines) {
+    const joined = newLines.join("\n");
+    const append = (prev) => (prev.trim() ? `${prev.trimEnd()}\n${joined}` : joined);
+
+    if (boxKey === "expensePhonePe") setExpensePhonePe(append);
+    else if (boxKey === "expenseWallet") setExpenseWallet(append);
+    else if (boxKey === "incomePhonePe") setIncomePhonePe(append);
+    else if (boxKey === "incomeWallet") setIncomeWallet(append);
+    else if (boxKey === "transfers") setTransfers(append);
+  }
+
+  async function processReceiptImage(fileOrBlob, targetBox = "auto") {
+    setErrorMsg("");
+    setSuccessMsg("");
+    setScanBanner(null);
+    setScanningBox(targetBox);
+
+    try {
+      const { base64, mimeType, previewUrl } = await compressImageToBase64(
+        fileOrBlob
+      );
+      setScanPreviewUrl(previewUrl);
+
+      const res = await fetch("/api/scan-receipt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: base64,
+          mimeType,
+          targetBox,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to scan image.");
+      }
+
+      if (!data.lines || data.lines.length === 0) {
+        setErrorMsg(
+          data.summary || "Could not detect any bill or payment amount in that image."
+        );
+        return;
+      }
+
+      const destBox = data.targetBox || "expensePhonePe";
+      appendLinesToBox(destBox, data.lines);
+
+      setHighlightedBox(destBox);
+      setTimeout(() => setHighlightedBox(null), 3500);
+
+      setScanBanner({
+        box: destBox,
+        count: data.lines.length,
+        summary: data.summary,
+        detectedDate: data.detectedDate,
+      });
+    } catch (err) {
+      setErrorMsg(err.message || "Image scan failed.");
+    } finally {
+      setScanningBox(null);
+    }
+  }
+
+  // Automatically pick up screenshots shared from Android ("Share -> ExpenseAI")
+  useEffect(() => {
+    if (sharedCheckedRef.current) return;
+    sharedCheckedRef.current = true;
+
+    (async () => {
+      const sharedBlob = await consumeSharedReceipt();
+      if (window.location.search.includes("shared=1")) {
+        window.history.replaceState({}, "", "/");
+      }
+      if (sharedBlob) {
+        await processReceiptImage(sharedBlob, "auto");
+      }
+    })();
+  }, []);
+
+  function triggerImagePick(targetBox, mode) {
+    activeScanTargetRef.current = targetBox;
+    const input =
+      mode === "camera" ? cameraInputRef.current : galleryInputRef.current;
+    if (input) {
+      input.value = "";
+      input.click();
+    }
+  }
+
+  function handleFileSelected(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processReceiptImage(file, activeScanTargetRef.current);
+  }
 
   function fillDemo() {
     setExpensePhonePe("500 mobile recharge\n150 sensodyne");
@@ -126,6 +249,8 @@ export default function AiEntryTab({ onSaved }) {
       setIncomePhonePe("");
       setIncomeWallet("");
       setTransfers("");
+      setScanBanner(null);
+      setScanPreviewUrl("");
       setSuccessMsg(`Saved ${count} transaction(s) to Supabase!`);
       await onSaved();
       setTimeout(() => setSuccessMsg(""), 4000);
@@ -133,11 +258,64 @@ export default function AiEntryTab({ onSaved }) {
     setSaving(false);
   }
 
+  function renderScanControls(boxKey) {
+    const busy = scanningBox !== null;
+    const isThisBoxScanning = scanningBox === boxKey;
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => triggerImagePick(boxKey, "camera")}
+          title={`Scan receipt with camera into ${BOX_LABELS[boxKey]}`}
+          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-600 dark:text-slate-300 disabled:opacity-40 cursor-pointer transition-colors"
+        >
+          {isThisBoxScanning ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
+          ) : (
+            <Camera className="w-3.5 h-3.5" />
+          )}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => triggerImagePick(boxKey, "gallery")}
+          title={`Upload bill/screenshot into ${BOX_LABELS[boxKey]}`}
+          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-600 dark:text-slate-300 disabled:opacity-40 cursor-pointer transition-colors"
+        >
+          <ImagePlus className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  }
+
   const textareaBase =
     "w-full min-h-[110px] p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-sm font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-950 transition-all duration-200 resize-y";
 
+  const highlightRing = (boxKey) =>
+    highlightedBox === boxKey
+      ? "ring-4 ring-blue-500/35 border-blue-500 dark:border-blue-400"
+      : "";
+
   return (
     <div className="flex flex-col gap-6">
+      {/* Hidden File Inputs for Camera Capture & Gallery Upload */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleFileSelected}
+        className="hidden"
+      />
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleFileSelected}
+        className="hidden"
+      />
+
       <form onSubmit={handleAnalyze} className="flex flex-col gap-5">
         {/* Top Action Header Card */}
         <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
@@ -150,13 +328,28 @@ export default function AiEntryTab({ onSaved }) {
                 AI Smart Quick Entry
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Type short notes (one per line). Gemini assigns Category, Name &
-                Description automatically.
+                Type notes, scan/upload bills beside any box, or share PhonePe /
+                Blinkit screenshots straight to ExpenseAI.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Auto-Scan Screenshot Button */}
+            <button
+              type="button"
+              disabled={scanningBox !== null}
+              onClick={() => triggerImagePick("auto", "gallery")}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-700 dark:text-blue-300 cursor-pointer transition-all active:scale-95 disabled:opacity-50"
+            >
+              {scanningBox === "auto" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ScanLine className="w-3.5 h-3.5" />
+              )}
+              Auto-Scan Bill
+            </button>
+
             <button
               type="button"
               onClick={fillDemo}
@@ -179,16 +372,86 @@ export default function AiEntryTab({ onSaved }) {
           </div>
         </div>
 
+        {/* Live Receipt Scan Progress / Result Banner */}
+        {(scanningBox !== null || scanBanner) && (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-blue-500/40 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3 animate-pop">
+            <div className="flex items-center gap-3 min-w-0">
+              {scanPreviewUrl && (
+                <img
+                  src={scanPreviewUrl}
+                  alt="Scanned receipt preview"
+                  className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                {scanningBox !== null ? (
+                  <>
+                    <p className="text-sm font-bold flex items-center gap-2 text-blue-600 dark:text-blue-400">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Scanning bill with Gemini Vision...
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {scanningBox === "auto"
+                        ? "Detecting amount, merchant & best account box"
+                        : `Extracting entry for ${BOX_LABELS[scanningBox]}`}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      Added {scanBanner.count} line(s) to{" "}
+                      {BOX_LABELS[scanBanner.box]}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {scanBanner.summary || "Ready to review and analyze"}
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {scanningBox === null && scanBanner && (
+              <div className="flex items-center gap-2">
+                {scanBanner.detectedDate && scanBanner.detectedDate !== date && (
+                  <button
+                    type="button"
+                    onClick={() => setDate(scanBanner.detectedDate)}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 cursor-pointer transition-colors"
+                  >
+                    Use bill date ({scanBanner.detectedDate})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScanBanner(null);
+                    setScanPreviewUrl("");
+                  }}
+                  aria-label="Dismiss scan banner"
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Section 1: 2 Expense Boxes */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-rose-400 dark:focus-within:border-rose-500/70 focus-within:ring-4 focus-within:ring-rose-500/10 transition-all duration-200">
-            <div className="flex items-center justify-between mb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+          <div
+            className={`rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-rose-400 dark:focus-within:border-rose-500/70 focus-within:ring-4 focus-within:ring-rose-500/10 transition-all duration-200 ${highlightRing(
+              "expensePhonePe"
+            )}`}
+          >
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                   <Smartphone className="w-4 h-4" />
                 </span>
-                <div>
-                  <span className="text-sm font-bold block leading-tight">
+                <div className="min-w-0">
+                  <span className="text-sm font-bold block leading-tight truncate">
                     PhonePe Expense
                   </span>
                   <span className="text-[11px] text-slate-400">
@@ -196,11 +459,14 @@ export default function AiEntryTab({ onSaved }) {
                   </span>
                 </div>
               </div>
-              {countLines(expensePhonePe) > 0 && (
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 animate-pop">
-                  {countLines(expensePhonePe)} line(s)
-                </span>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {countLines(expensePhonePe) > 0 && (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 animate-pop">
+                    {countLines(expensePhonePe)}
+                  </span>
+                )}
+                {renderScanControls("expensePhonePe")}
+              </div>
             </div>
             <textarea
               value={expensePhonePe}
@@ -210,14 +476,18 @@ export default function AiEntryTab({ onSaved }) {
             />
           </div>
 
-          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-rose-400 dark:focus-within:border-rose-500/70 focus-within:ring-4 focus-within:ring-rose-500/10 transition-all duration-200">
-            <div className="flex items-center justify-between mb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+          <div
+            className={`rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-rose-400 dark:focus-within:border-rose-500/70 focus-within:ring-4 focus-within:ring-rose-500/10 transition-all duration-200 ${highlightRing(
+              "expenseWallet"
+            )}`}
+          >
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                   <Wallet className="w-4 h-4" />
                 </span>
-                <div>
-                  <span className="text-sm font-bold block leading-tight">
+                <div className="min-w-0">
+                  <span className="text-sm font-bold block leading-tight truncate">
                     Wallet Expense
                   </span>
                   <span className="text-[11px] text-slate-400">
@@ -225,11 +495,14 @@ export default function AiEntryTab({ onSaved }) {
                   </span>
                 </div>
               </div>
-              {countLines(expenseWallet) > 0 && (
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 animate-pop">
-                  {countLines(expenseWallet)} line(s)
-                </span>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {countLines(expenseWallet) > 0 && (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 animate-pop">
+                    {countLines(expenseWallet)}
+                  </span>
+                )}
+                {renderScanControls("expenseWallet")}
+              </div>
             </div>
             <textarea
               value={expenseWallet}
@@ -242,14 +515,18 @@ export default function AiEntryTab({ onSaved }) {
 
         {/* Section 2: 2 Income Boxes */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-emerald-400 dark:focus-within:border-emerald-500/70 focus-within:ring-4 focus-within:ring-emerald-500/10 transition-all duration-200">
-            <div className="flex items-center justify-between mb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+          <div
+            className={`rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-emerald-400 dark:focus-within:border-emerald-500/70 focus-within:ring-4 focus-within:ring-emerald-500/10 transition-all duration-200 ${highlightRing(
+              "incomePhonePe"
+            )}`}
+          >
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <Smartphone className="w-4 h-4" />
                 </span>
-                <div>
-                  <span className="text-sm font-bold block leading-tight">
+                <div className="min-w-0">
+                  <span className="text-sm font-bold block leading-tight truncate">
                     PhonePe Income
                   </span>
                   <span className="text-[11px] text-slate-400">
@@ -257,11 +534,14 @@ export default function AiEntryTab({ onSaved }) {
                   </span>
                 </div>
               </div>
-              {countLines(incomePhonePe) > 0 && (
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 animate-pop">
-                  {countLines(incomePhonePe)} line(s)
-                </span>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {countLines(incomePhonePe) > 0 && (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 animate-pop">
+                    {countLines(incomePhonePe)}
+                  </span>
+                )}
+                {renderScanControls("incomePhonePe")}
+              </div>
             </div>
             <textarea
               value={incomePhonePe}
@@ -271,14 +551,18 @@ export default function AiEntryTab({ onSaved }) {
             />
           </div>
 
-          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-emerald-400 dark:focus-within:border-emerald-500/70 focus-within:ring-4 focus-within:ring-emerald-500/10 transition-all duration-200">
-            <div className="flex items-center justify-between mb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+          <div
+            className={`rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-emerald-400 dark:focus-within:border-emerald-500/70 focus-within:ring-4 focus-within:ring-emerald-500/10 transition-all duration-200 ${highlightRing(
+              "incomeWallet"
+            )}`}
+          >
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <Wallet className="w-4 h-4" />
                 </span>
-                <div>
-                  <span className="text-sm font-bold block leading-tight">
+                <div className="min-w-0">
+                  <span className="text-sm font-bold block leading-tight truncate">
                     Wallet Income
                   </span>
                   <span className="text-[11px] text-slate-400">
@@ -286,11 +570,14 @@ export default function AiEntryTab({ onSaved }) {
                   </span>
                 </div>
               </div>
-              {countLines(incomeWallet) > 0 && (
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 animate-pop">
-                  {countLines(incomeWallet)} line(s)
-                </span>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {countLines(incomeWallet) > 0 && (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 animate-pop">
+                    {countLines(incomeWallet)}
+                  </span>
+                )}
+                {renderScanControls("incomeWallet")}
+              </div>
             </div>
             <textarea
               value={incomeWallet}
@@ -302,7 +589,11 @@ export default function AiEntryTab({ onSaved }) {
         </div>
 
         {/* Section 3: 1 Transfer Box */}
-        <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-sky-400 dark:focus-within:border-sky-500/70 focus-within:ring-4 focus-within:ring-sky-500/10 transition-all duration-200">
+        <div
+          className={`rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-sky-400 dark:focus-within:border-sky-500/70 focus-within:ring-4 focus-within:ring-sky-500/10 transition-all duration-200 ${highlightRing(
+            "transfers"
+          )}`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <div className="flex items-center gap-2">
               <span className="w-7 h-7 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center">
@@ -330,9 +621,10 @@ export default function AiEntryTab({ onSaved }) {
               </span>
               {countLines(transfers) > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 animate-pop">
-                  {countLines(transfers)} line(s)
+                  {countLines(transfers)}
                 </span>
               )}
+              {renderScanControls("transfers")}
             </div>
           </div>
 
@@ -348,7 +640,7 @@ export default function AiEntryTab({ onSaved }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="submit"
-            disabled={analyzing || totalLines === 0}
+            disabled={analyzing || scanningBox !== null || totalLines === 0}
             className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:brightness-110 disabled:opacity-50 disabled:hover:brightness-100 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98]"
           >
             {analyzing ? (
@@ -450,7 +742,9 @@ export default function AiEntryTab({ onSaved }) {
                     type="number"
                     step="0.01"
                     value={row.amount}
-                    onChange={(e) => updatePreviewRow(i, "amount", e.target.value)}
+                    onChange={(e) =>
+                      updatePreviewRow(i, "amount", e.target.value)
+                    }
                     placeholder="Amount"
                     className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold text-right tabular-nums"
                   />
@@ -497,7 +791,11 @@ export default function AiEntryTab({ onSaved }) {
                   type="text"
                   value={row.transaction_description}
                   onChange={(e) =>
-                    updatePreviewRow(i, "transaction_description", e.target.value)
+                    updatePreviewRow(
+                      i,
+                      "transaction_description",
+                      e.target.value
+                    )
                   }
                   placeholder="Description"
                   className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-600 dark:text-slate-300"
@@ -532,7 +830,9 @@ export default function AiEntryTab({ onSaved }) {
                       <input
                         type="date"
                         value={row.date}
-                        onChange={(e) => updatePreviewRow(i, "date", e.target.value)}
+                        onChange={(e) =>
+                          updatePreviewRow(i, "date", e.target.value)
+                        }
                         className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent"
                       />
                     </td>
@@ -544,7 +844,9 @@ export default function AiEntryTab({ onSaved }) {
                         type="number"
                         step="0.01"
                         value={row.amount}
-                        onChange={(e) => updatePreviewRow(i, "amount", e.target.value)}
+                        onChange={(e) =>
+                          updatePreviewRow(i, "amount", e.target.value)
+                        }
                         className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent font-semibold tabular-nums"
                       />
                     </td>
@@ -552,7 +854,9 @@ export default function AiEntryTab({ onSaved }) {
                       <input
                         type="text"
                         value={row.category}
-                        onChange={(e) => updatePreviewRow(i, "category", e.target.value)}
+                        onChange={(e) =>
+                          updatePreviewRow(i, "category", e.target.value)
+                        }
                         className="w-28 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent"
                       />
                     </td>
@@ -561,7 +865,11 @@ export default function AiEntryTab({ onSaved }) {
                         type="text"
                         value={row.transaction_name}
                         onChange={(e) =>
-                          updatePreviewRow(i, "transaction_name", e.target.value)
+                          updatePreviewRow(
+                            i,
+                            "transaction_name",
+                            e.target.value
+                          )
                         }
                         className="w-32 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent font-semibold"
                       />
