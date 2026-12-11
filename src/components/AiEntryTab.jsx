@@ -15,6 +15,11 @@ import {
   Upload,
   ScanLine,
   X,
+  Maximize2,
+  Check,
+  Calculator,
+  Delete,
+  CornerDownLeft,
 } from "lucide-react";
 import { db } from "../supabaseClient";
 import { compressImageFile } from "../utils/imageUtils";
@@ -22,12 +27,64 @@ import { compressImageFile } from "../utils/imageUtils";
 const SHARE_CACHE = "expense-ai-share-cache";
 const SHARED_IMAGE_KEY = "/shared-receipt-image";
 
-const BOX_LABELS = {
-  expensePhonePe: "PhonePe Expense",
-  expenseWallet: "Wallet Expense",
-  incomePhonePe: "PhonePe Income",
-  incomeWallet: "Wallet Income",
-  transfers: "Account Transfer",
+const BOX_CONFIG = {
+  expensePhonePe: {
+    title: "PhonePe Expense",
+    subtitle: "amount + short detail",
+    placeholder: "500 mobile recharge\n150 sensodyne",
+    Icon: Smartphone,
+    iconBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+    badgeBg: "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300",
+    ringClass:
+      "hover:border-rose-400/70 dark:hover:border-rose-500/60 focus-within:border-rose-400 focus-within:ring-4 focus-within:ring-rose-500/10",
+    canScan: true,
+  },
+  expenseWallet: {
+    title: "Wallet Expense",
+    subtitle: "amount + short detail",
+    placeholder: "30 rail\n80 maggie",
+    Icon: Wallet,
+    iconBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+    badgeBg: "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300",
+    ringClass:
+      "hover:border-rose-400/70 dark:hover:border-rose-500/60 focus-within:border-rose-400 focus-within:ring-4 focus-within:ring-rose-500/10",
+    canScan: true,
+  },
+  incomePhonePe: {
+    title: "PhonePe Income",
+    subtitle: "amount + source/note",
+    placeholder: "5000 allowance to pay rent\n1500 freelance payment",
+    Icon: Smartphone,
+    iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    badgeBg:
+      "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300",
+    ringClass:
+      "hover:border-emerald-400/70 dark:hover:border-emerald-500/60 focus-within:border-emerald-400 focus-within:ring-4 focus-within:ring-emerald-500/10",
+    canScan: true,
+  },
+  incomeWallet: {
+    title: "Wallet Income",
+    subtitle: "amount + source/note",
+    placeholder: "300 allowance to buy groceries\n800 bonus",
+    Icon: Wallet,
+    iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    badgeBg:
+      "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300",
+    ringClass:
+      "hover:border-emerald-400/70 dark:hover:border-emerald-500/60 focus-within:border-emerald-400 focus-within:ring-4 focus-within:ring-emerald-500/10",
+    canScan: true,
+  },
+  transfers: {
+    title: "Account Transfer",
+    subtitle: "amount + 2-letter code + reason",
+    placeholder: "8000 pw travel kolkata\n300 wc shopping",
+    Icon: ArrowRightLeft,
+    iconBg: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+    badgeBg: "bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300",
+    ringClass:
+      "hover:border-sky-400/70 dark:hover:border-sky-500/60 focus-within:border-sky-400 focus-within:ring-4 focus-within:ring-sky-500/10",
+    canScan: false,
+  },
 };
 
 function getTodayDate() {
@@ -41,6 +98,112 @@ function countLines(text) {
     .filter(Boolean).length;
 }
 
+// Safe arithmetic evaluator (no eval) for the Quick Calculator
+function evaluateExpression(rawExpr) {
+  if (!rawExpr) return null;
+  const cleaned = rawExpr
+    .replace(/×/g, "*")
+    .replace(/÷/g, "/")
+    .replace(/\s+/g, "")
+    .replace(/[+\-*/.]+$/, "");
+
+  if (!cleaned || !/^[0-9+\-*/().]+$/.test(cleaned)) return null;
+
+  try {
+    const tokens = [];
+    let i = 0;
+    while (i < cleaned.length) {
+      const ch = cleaned[i];
+      if (/[0-9.]/.test(ch)) {
+        let num = ch;
+        i++;
+        while (i < cleaned.length && /[0-9.]/.test(cleaned[i])) {
+          num += cleaned[i++];
+        }
+        if (num.split(".").length > 2) return null;
+        tokens.push(parseFloat(num));
+      } else if (
+        ch === "-" &&
+        (tokens.length === 0 ||
+          typeof tokens[tokens.length - 1] === "string" &&
+            tokens[tokens.length - 1] !== ")")
+      ) {
+        // Unary minus
+        let num = "-";
+        i++;
+        while (i < cleaned.length && /[0-9.]/.test(cleaned[i])) {
+          num += cleaned[i++];
+        }
+        if (num === "-" || num.split(".").length > 2) return null;
+        tokens.push(parseFloat(num));
+      } else if ("+-*/()".includes(ch)) {
+        tokens.push(ch);
+        i++;
+      } else {
+        return null;
+      }
+    }
+
+    // Shunting-yard to RPN
+    const output = [];
+    const ops = [];
+    const prec = { "+": 1, "-": 1, "*": 2, "/": 2 };
+
+    for (const tok of tokens) {
+      if (typeof tok === "number") {
+        output.push(tok);
+      } else if (tok === "(") {
+        ops.push(tok);
+      } else if (tok === ")") {
+        while (ops.length && ops[ops.length - 1] !== "(") {
+          output.push(ops.pop());
+        }
+        if (!ops.length) return null;
+        ops.pop();
+      } else {
+        while (
+          ops.length &&
+          ops[ops.length - 1] !== "(" &&
+          prec[ops[ops.length - 1]] >= prec[tok]
+        ) {
+          output.push(ops.pop());
+        }
+        ops.push(tok);
+      }
+    }
+    while (ops.length) {
+      const op = ops.pop();
+      if (op === "(") return null;
+      output.push(op);
+    }
+
+    // Evaluate RPN
+    const stack = [];
+    for (const tok of output) {
+      if (typeof tok === "number") {
+        stack.push(tok);
+      } else {
+        if (stack.length < 2) return null;
+        const b = stack.pop();
+        const a = stack.pop();
+        if (tok === "+") stack.push(a + b);
+        else if (tok === "-") stack.push(a - b);
+        else if (tok === "*") stack.push(a * b);
+        else if (tok === "/") {
+          if (b === 0) return null;
+          stack.push(a / b);
+        }
+      }
+    }
+
+    if (stack.length !== 1 || !Number.isFinite(stack[0])) return null;
+    const rounded = Number(stack[0].toFixed(2));
+    return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+  } catch {
+    return null;
+  }
+}
+
 export default function AiEntryTab({ onSaved }) {
   const [date, setDate] = useState(getTodayDate());
   const [expensePhonePe, setExpensePhonePe] = useState("");
@@ -48,6 +211,15 @@ export default function AiEntryTab({ onSaved }) {
   const [incomePhonePe, setIncomePhonePe] = useState("");
   const [incomeWallet, setIncomeWallet] = useState("");
   const [transfers, setTransfers] = useState("");
+
+  // Fullscreen editor state
+  const [expandedBox, setExpandedBox] = useState(null); // boxKey | null
+  const [isClosingFullscreen, setIsClosingFullscreen] = useState(false);
+  const fullscreenTextareaRef = useRef(null);
+
+  // Floating Quick Calculator state (inside fullscreen)
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [calcExpr, setCalcExpr] = useState("");
 
   const [splitItems, setSplitItems] = useState(true);
   const [scanningBox, setScanningBox] = useState(null); // "auto" | boxKey | null
@@ -65,6 +237,14 @@ export default function AiEntryTab({ onSaved }) {
   const activeTargetRef = useRef("auto");
   const scanReceiptRef = useRef(null);
 
+  const boxValues = {
+    expensePhonePe,
+    expenseWallet,
+    incomePhonePe,
+    incomeWallet,
+    transfers,
+  };
+
   const boxSetters = {
     expensePhonePe: setExpensePhonePe,
     expenseWallet: setExpenseWallet,
@@ -79,6 +259,58 @@ export default function AiEntryTab({ onSaved }) {
     countLines(incomePhonePe) +
     countLines(incomeWallet) +
     countLines(transfers);
+
+  // Open a box in Fullscreen with smooth entrance transition
+  function openFullscreenBox(boxKey) {
+    if (expandedBox === boxKey && !isClosingFullscreen) return;
+    setIsClosingFullscreen(false);
+    setExpandedBox(boxKey);
+  }
+
+  // Smooth exit transition before unmounting Fullscreen
+  function closeFullscreenBox() {
+    if (!expandedBox || isClosingFullscreen) return;
+    setIsClosingFullscreen(true);
+    setCalcOpen(false);
+    setTimeout(() => {
+      setExpandedBox(null);
+      setIsClosingFullscreen(false);
+    }, 190);
+  }
+
+  // Auto-focus fullscreen textarea & lock body scroll when fullscreen opens
+  useEffect(() => {
+    if (!expandedBox) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const timer = setTimeout(() => {
+      const el = fullscreenTextareaRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    }, 40);
+
+    function handleKeyDown(e) {
+      if (e.key === "Escape") {
+        if (calcOpen) {
+          setCalcOpen(false);
+        } else {
+          closeFullscreenBox();
+        }
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      clearTimeout(timer);
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [expandedBox, calcOpen]);
 
   // Append newly scanned lines into the chosen textarea
   function appendLinesToBox(boxKey, lines) {
@@ -125,7 +357,6 @@ export default function AiEntryTab({ onSaved }) {
         const chosenBox = data.targetBox || "expensePhonePe";
         appendLinesToBox(chosenBox, data.lines);
 
-        // If all boxes were empty before this scan and bill had a clear date, set it
         if (totalLines === 0 && /^\d{4}-\d{2}-\d{2}$/.test(data.detectedDate)) {
           setDate(data.detectedDate);
         }
@@ -133,7 +364,7 @@ export default function AiEntryTab({ onSaved }) {
         setScanBanner({
           previewUrl,
           summary: data.summary,
-          boxLabel: BOX_LABELS[chosenBox] || chosenBox,
+          boxLabel: BOX_CONFIG[chosenBox]?.title || chosenBox,
           count: data.lines.length,
         });
       }
@@ -144,10 +375,8 @@ export default function AiEntryTab({ onSaved }) {
     }
   }
 
-  // Keep latest scanReceiptFile accessible to window paste & share listeners
   scanReceiptRef.current = scanReceiptFile;
 
-  // Trigger hidden file input for a specific box
   function triggerPicker(boxKey, useCamera = false) {
     activeTargetRef.current = boxKey;
     const input = useCamera ? cameraInputRef.current : uploadInputRef.current;
@@ -169,7 +398,6 @@ export default function AiEntryTab({ onSaved }) {
     const params = new URLSearchParams(window.location.search);
     if (params.get("shared") !== "1") return;
 
-    // Clean the URL immediately so refreshing doesn't re-trigger
     window.history.replaceState({}, "", "/");
 
     (async () => {
@@ -192,7 +420,7 @@ export default function AiEntryTab({ onSaved }) {
     })();
   }, []);
 
-  // PC Convenience: Paste screenshot anywhere on the tab with Ctrl+V
+  // PC Convenience: Paste screenshot anywhere with Ctrl+V
   useEffect(() => {
     function handlePaste(e) {
       const items = e.clipboardData?.items;
@@ -202,7 +430,7 @@ export default function AiEntryTab({ onSaved }) {
           const file = item.getAsFile();
           if (file) {
             e.preventDefault();
-            scanReceiptRef.current?.(file, "auto");
+            scanReceiptRef.current?.(file, expandedBox || "auto");
             break;
           }
         }
@@ -210,7 +438,7 @@ export default function AiEntryTab({ onSaved }) {
     }
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, []);
+  }, [expandedBox]);
 
   function fillDemo() {
     setExpensePhonePe("500 mobile recharge\n150 sensodyne");
@@ -300,24 +528,72 @@ export default function AiEntryTab({ onSaved }) {
     setSaving(false);
   }
 
-  const textareaBase =
-    "w-full min-h-[110px] p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-sm font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-950 transition-all duration-200 resize-y";
+  // Quick Calculator actions inside Fullscreen
+  const calcLiveResult = evaluateExpression(calcExpr);
 
-  function BoxScanButtons({ boxKey }) {
+  function handleCalcPress(token) {
+    if (token === "C") {
+      setCalcExpr("");
+      return;
+    }
+    if (token === "BACK") {
+      setCalcExpr((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (token === "=") {
+      if (calcLiveResult !== null) {
+        setCalcExpr(calcLiveResult);
+      }
+      return;
+    }
+    setCalcExpr((prev) => prev + token);
+  }
+
+  function insertCalcResultIntoBox() {
+    const val = calcLiveResult ?? (calcExpr.trim() || "");
+    if (!val || !expandedBox) return;
+    const setter = boxSetters[expandedBox];
+
+    setter((prev) => {
+      if (!prev.trim()) return `${val} `;
+      // If the last line already ends with a newline or space, append cleanly
+      if (prev.endsWith("\n") || prev.endsWith(" ")) return `${prev}${val} `;
+      return `${prev}\n${val} `;
+    });
+
+    setCalcOpen(false);
+    setTimeout(() => {
+      const el = fullscreenTextareaRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    }, 30);
+  }
+
+  // Reusable Camera + Upload buttons (stops click from triggering fullscreen)
+  function BoxScanButtons({ boxKey, size = "sm" }) {
     const isBusy = scanningBox === boxKey;
+    const pad = size === "lg" ? "p-2.5" : "p-1.5";
+    const iconSize = size === "lg" ? "w-4 h-4" : "w-3.5 h-3.5";
+
     return (
-      <div className="flex items-center gap-1">
+      <div
+        className="flex items-center gap-1.5"
+        onClick={(e) => e.stopPropagation()}
+      >
         <button
           type="button"
           disabled={Boolean(scanningBox)}
           onClick={() => triggerPicker(boxKey, true)}
           title="Scan bill with camera"
-          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-500 dark:text-slate-400 disabled:opacity-50 cursor-pointer transition-colors"
+          className={`${pad} rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-500 dark:text-slate-400 disabled:opacity-50 cursor-pointer transition-colors`}
         >
           {isBusy ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
+            <Loader2 className={`${iconSize} animate-spin text-blue-500`} />
           ) : (
-            <Camera className="w-3.5 h-3.5" />
+            <Camera className={iconSize} />
           )}
         </button>
         <button
@@ -325,13 +601,83 @@ export default function AiEntryTab({ onSaved }) {
           disabled={Boolean(scanningBox)}
           onClick={() => triggerPicker(boxKey, false)}
           title="Upload bill or screenshot"
-          className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-500 dark:text-slate-400 disabled:opacity-50 cursor-pointer transition-colors"
+          className={`${pad} rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-500 dark:text-slate-400 disabled:opacity-50 cursor-pointer transition-colors`}
         >
-          <Upload className="w-3.5 h-3.5" />
+          <Upload className={iconSize} />
         </button>
       </div>
     );
   }
+
+  // Reusable Entry Box Card (clicking empty space or textarea expands fullscreen)
+  function renderEntryCard(boxKey, extraHeaderContent = null, minHeight = "min-h-[115px]") {
+    const cfg = BOX_CONFIG[boxKey];
+    const { Icon } = cfg;
+    const val = boxValues[boxKey];
+    const lines = countLines(val);
+
+    return (
+      <div
+        onClick={() => openFullscreenBox(boxKey)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && e.target === e.currentTarget) {
+            openFullscreenBox(boxKey);
+          }
+        }}
+        className={`group rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md transition-all duration-200 cursor-text flex flex-col ${cfg.ringClass}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div className="flex items-center gap-2">
+            <span
+              className={`w-7 h-7 rounded-lg flex items-center justify-center ${cfg.iconBg}`}
+            >
+              <Icon className="w-4 h-4" />
+            </span>
+            <div>
+              <span className="text-sm font-bold block leading-tight">
+                {cfg.title}
+              </span>
+              <span className="text-[11px] text-slate-400">{cfg.subtitle}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {extraHeaderContent}
+            {lines > 0 && (
+              <span
+                className={`text-[11px] font-bold px-2 py-0.5 rounded-full animate-pop ${cfg.badgeBg}`}
+              >
+                {lines}
+              </span>
+            )}
+            {cfg.canScan && <BoxScanButtons boxKey={boxKey} />}
+            <span
+              title="Tap box to write in full screen"
+              className="p-1.5 rounded-lg text-slate-400 group-hover:text-blue-500 group-hover:bg-blue-500/10 transition-colors"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </span>
+          </div>
+        </div>
+
+        <textarea
+          value={val}
+          onChange={(e) => boxSetters[boxKey](e.target.value)}
+          onClick={(e) => {
+            e.stopPropagation();
+            openFullscreenBox(boxKey);
+          }}
+          placeholder={cfg.placeholder}
+          className={`w-full ${minHeight} flex-1 p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-sm font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none cursor-text transition-all duration-200 resize-none`}
+        />
+      </div>
+    );
+  }
+
+  const activeFullCfg = expandedBox ? BOX_CONFIG[expandedBox] : null;
+  const ActiveFullIcon = activeFullCfg?.Icon;
 
   return (
     <div className="flex flex-col gap-6">
@@ -365,8 +711,8 @@ export default function AiEntryTab({ onSaved }) {
                   AI Smart Quick Entry
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Type notes, scan receipts, paste screenshots (Ctrl+V), or share
-                  from PhonePe / Blinkit / Zepto / Flipkart.
+                  Tap any box to write in full screen, scan receipts, paste
+                  (Ctrl+V), or share bills directly.
                 </p>
               </div>
             </div>
@@ -457,182 +803,37 @@ export default function AiEntryTab({ onSaved }) {
           </div>
         )}
 
-        {/* Section 1: 2 Expense Boxes (with Camera + Upload icons) */}
+        {/* Section 1: 2 Expense Boxes */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-rose-400 dark:focus-within:border-rose-500/70 focus-within:ring-4 focus-within:ring-rose-500/10 transition-all duration-200">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-                  <Smartphone className="w-4 h-4" />
-                </span>
-                <div>
-                  <span className="text-sm font-bold block leading-tight">
-                    PhonePe Expense
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    amount + short detail
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {countLines(expensePhonePe) > 0 && (
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 animate-pop">
-                    {countLines(expensePhonePe)}
-                  </span>
-                )}
-                <BoxScanButtons boxKey="expensePhonePe" />
-              </div>
-            </div>
-            <textarea
-              value={expensePhonePe}
-              onChange={(e) => setExpensePhonePe(e.target.value)}
-              placeholder={"500 mobile recharge\n150 sensodyne"}
-              className={textareaBase}
-            />
-          </div>
-
-          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-rose-400 dark:focus-within:border-rose-500/70 focus-within:ring-4 focus-within:ring-rose-500/10 transition-all duration-200">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-                  <Wallet className="w-4 h-4" />
-                </span>
-                <div>
-                  <span className="text-sm font-bold block leading-tight">
-                    Wallet Expense
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    amount + short detail
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {countLines(expenseWallet) > 0 && (
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 animate-pop">
-                    {countLines(expenseWallet)}
-                  </span>
-                )}
-                <BoxScanButtons boxKey="expenseWallet" />
-              </div>
-            </div>
-            <textarea
-              value={expenseWallet}
-              onChange={(e) => setExpenseWallet(e.target.value)}
-              placeholder={"30 rail\n80 maggie"}
-              className={textareaBase}
-            />
-          </div>
+          {renderEntryCard("expensePhonePe")}
+          {renderEntryCard("expenseWallet")}
         </div>
 
-        {/* Section 2: 2 Income Boxes (with Camera + Upload icons) */}
+        {/* Section 2: 2 Income Boxes */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-emerald-400 dark:focus-within:border-emerald-500/70 focus-within:ring-4 focus-within:ring-emerald-500/10 transition-all duration-200">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                  <Smartphone className="w-4 h-4" />
-                </span>
-                <div>
-                  <span className="text-sm font-bold block leading-tight">
-                    PhonePe Income
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    amount + source/note
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {countLines(incomePhonePe) > 0 && (
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 animate-pop">
-                    {countLines(incomePhonePe)}
-                  </span>
-                )}
-                <BoxScanButtons boxKey="incomePhonePe" />
-              </div>
-            </div>
-            <textarea
-              value={incomePhonePe}
-              onChange={(e) => setIncomePhonePe(e.target.value)}
-              placeholder={"5000 allowance to pay rent\n1500 freelance payment"}
-              className={textareaBase}
-            />
-          </div>
-
-          <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-emerald-400 dark:focus-within:border-emerald-500/70 focus-within:ring-4 focus-within:ring-emerald-500/10 transition-all duration-200">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                  <Wallet className="w-4 h-4" />
-                </span>
-                <div>
-                  <span className="text-sm font-bold block leading-tight">
-                    Wallet Income
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    amount + source/note
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {countLines(incomeWallet) > 0 && (
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 animate-pop">
-                    {countLines(incomeWallet)}
-                  </span>
-                )}
-                <BoxScanButtons boxKey="incomeWallet" />
-              </div>
-            </div>
-            <textarea
-              value={incomeWallet}
-              onChange={(e) => setIncomeWallet(e.target.value)}
-              placeholder={"300 allowance to buy groceries\n800 bonus"}
-              className={textareaBase}
-            />
-          </div>
+          {renderEntryCard("incomePhonePe")}
+          {renderEntryCard("incomeWallet")}
         </div>
 
         {/* Section 3: 1 Transfer Box */}
-        <div className="rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 p-4 shadow-xs hover:shadow-md focus-within:border-sky-400 dark:focus-within:border-sky-500/70 focus-within:ring-4 focus-within:ring-sky-500/10 transition-all duration-200">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <div className="flex items-center gap-2">
-              <span className="w-7 h-7 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center">
-                <ArrowRightLeft className="w-4 h-4" />
-              </span>
-              <div>
-                <span className="text-sm font-bold block leading-tight">
-                  Account Transfer
-                </span>
-                <span className="text-[11px] text-slate-400">
-                  amount + 2-letter code + reason
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-              <span className="px-2 py-0.5 rounded-md bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300">
-                p = PhonePe
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300">
-                w = Wallet
-              </span>
-              <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
-                c = Cash
-              </span>
-              {countLines(transfers) > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 animate-pop">
-                  {countLines(transfers)}
-                </span>
-              )}
-            </div>
-          </div>
-
-          <textarea
-            value={transfers}
-            onChange={(e) => setTransfers(e.target.value)}
-            placeholder={"8000 pw travel kolkata\n300 wc shopping"}
-            className={`${textareaBase} min-h-[90px]`}
-          />
-        </div>
+        {renderEntryCard(
+          "transfers",
+          <div
+            className="hidden sm:flex items-center gap-1 text-[11px] font-semibold"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="px-2 py-0.5 rounded-md bg-violet-100 dark:bg-violet-950 text-violet-700 dark:text-violet-300">
+              p = PhonePe
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300">
+              w = Wallet
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+              c = Cash
+            </span>
+          </div>,
+          "min-h-[95px]"
+        )}
 
         {/* Submit Bar & Status Alerts */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -670,6 +871,207 @@ export default function AiEntryTab({ onSaved }) {
         </div>
       </form>
 
+      {/* FULLSCREEN BOX EDITOR OVERLAY (with Floating Quick Calculator) */}
+      {expandedBox && activeFullCfg && (
+        <div
+          className={`fixed inset-0 h-[100dvh] z-50 flex flex-col bg-white dark:bg-slate-950 ${
+            isClosingFullscreen ? "animate-backdrop-out" : "animate-backdrop-in"
+          }`}
+        >
+          <div
+            className={`flex-1 flex flex-col max-w-4xl w-full mx-auto h-full ${
+              isClosingFullscreen
+                ? "animate-fullscreen-out"
+                : "animate-fullscreen-in"
+            }`}
+          >
+            {/* Fullscreen Top Bar */}
+            <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${activeFullCfg.iconBg}`}
+                >
+                  {ActiveFullIcon && <ActiveFullIcon className="w-5 h-5" />}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base sm:text-lg font-extrabold truncate">
+                      {activeFullCfg.title}
+                    </h3>
+                    <span
+                      className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${activeFullCfg.badgeBg}`}
+                    >
+                      {countLines(boxValues[expandedBox])} line(s)
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {activeFullCfg.subtitle}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {activeFullCfg.canScan && (
+                  <BoxScanButtons boxKey={expandedBox} size="lg" />
+                )}
+                <button
+                  type="button"
+                  onClick={closeFullscreenBox}
+                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/25 cursor-pointer transition-all active:scale-95"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Done</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Transfer Shorthand Helper Bar (only shown when editing Transfers) */}
+            {expandedBox === "transfers" && (
+              <div className="px-4 sm:px-6 py-2 bg-sky-50/70 dark:bg-sky-950/30 border-b border-sky-200/60 dark:border-sky-900/50 flex items-center gap-2 overflow-x-auto text-xs shrink-0">
+                <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
+                  Quick code:
+                </span>
+                {[
+                  { code: "pw", label: "pw (PhonePe → Wallet)" },
+                  { code: "wc", label: "wc (Wallet → Cash)" },
+                  { code: "cw", label: "cw (Cash → Wallet)" },
+                  { code: "wp", label: "wp (Wallet → PhonePe)" },
+                ].map((item) => (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => {
+                      boxSetters.transfers((prev) =>
+                        prev && !prev.endsWith(" ") && !prev.endsWith("\n")
+                          ? `${prev} ${item.code} `
+                          : `${prev}${item.code} `
+                      );
+                      fullscreenTextareaRef.current?.focus();
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 font-semibold whitespace-nowrap hover:bg-sky-100 dark:hover:bg-sky-900/60 cursor-pointer transition-colors"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Large Fullscreen Writing Area */}
+            <div className="relative flex-1 flex flex-col p-4 sm:p-6 overflow-hidden">
+              <textarea
+                ref={fullscreenTextareaRef}
+                value={boxValues[expandedBox]}
+                onChange={(e) => boxSetters[expandedBox](e.target.value)}
+                placeholder={activeFullCfg.placeholder}
+                className="w-full flex-1 p-4 sm:p-5 pb-24 rounded-2xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-lg sm:text-2xl leading-relaxed font-mono placeholder:text-slate-400/70 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
+              />
+
+              {/* FLOATING QUICK CALCULATOR POPOVER */}
+              {calcOpen && (
+                <div className="absolute bottom-20 right-4 sm:right-6 z-20 w-72 sm:w-80 rounded-2xl backdrop-blur-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-2xl shadow-slate-950/30 p-3.5 animate-pop">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <Calculator className="w-3.5 h-3.5 text-blue-500" />
+                      Quick Calculator
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCalcOpen(false)}
+                      aria-label="Close calculator"
+                      className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Display Screen */}
+                  <div className="p-2.5 mb-2.5 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-right font-mono">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate min-h-[16px]">
+                      {calcExpr || "0"}
+                    </div>
+                    <div className="text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums truncate">
+                      {calcLiveResult !== null ? `= ${calcLiveResult}` : "—"}
+                    </div>
+                  </div>
+
+                  {/* Keypad */}
+                  <div className="grid grid-cols-4 gap-1.5 text-sm font-bold">
+                    {[
+                      { label: "C", val: "C", style: "bg-rose-500/15 text-rose-600 dark:text-rose-400" },
+                      { label: "(", val: "(", style: "bg-slate-100 dark:bg-slate-800" },
+                      { label: ")", val: ")", style: "bg-slate-100 dark:bg-slate-800" },
+                      { label: "÷", val: "/", style: "bg-blue-500/15 text-blue-600 dark:text-blue-400" },
+                      { label: "7", val: "7" },
+                      { label: "8", val: "8" },
+                      { label: "9", val: "9" },
+                      { label: "×", val: "*", style: "bg-blue-500/15 text-blue-600 dark:text-blue-400" },
+                      { label: "4", val: "4" },
+                      { label: "5", val: "5" },
+                      { label: "6", val: "6" },
+                      { label: "−", val: "-", style: "bg-blue-500/15 text-blue-600 dark:text-blue-400" },
+                      { label: "1", val: "1" },
+                      { label: "2", val: "2" },
+                      { label: "3", val: "3" },
+                      { label: "+", val: "+", style: "bg-blue-500/15 text-blue-600 dark:text-blue-400" },
+                      { label: "0", val: "0" },
+                      { label: ".", val: "." },
+                      { label: "BACK", val: "BACK", isBackspace: true },
+                      { label: "=", val: "=", style: "bg-blue-600 text-white" },
+                    ].map((btn) => (
+                      <button
+                        key={btn.label}
+                        type="button"
+                        onClick={() => handleCalcPress(btn.val)}
+                        className={`h-10 rounded-xl flex items-center justify-center cursor-pointer transition-transform active:scale-90 ${
+                          btn.style ||
+                          "bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100"
+                        }`}
+                      >
+                        {btn.isBackspace ? (
+                          <Delete className="w-4 h-4" />
+                        ) : (
+                          btn.label
+                        )}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Insert Result Button */}
+                  <button
+                    type="button"
+                    disabled={!calcLiveResult && !calcExpr.trim()}
+                    onClick={insertCalcResultIntoBox}
+                    className="mt-2.5 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                  >
+                    <CornerDownLeft className="w-3.5 h-3.5" />
+                    Insert {calcLiveResult ? calcLiveResult : "Number"} into Box
+                  </button>
+                </div>
+              )}
+
+              {/* FLOATING CALCULATOR TOGGLE BUTTON (Bottom-Right inside Fullscreen) */}
+              <button
+                type="button"
+                onClick={() => setCalcOpen((prev) => !prev)}
+                title="Toggle Quick Calculator"
+                aria-label="Toggle Quick Calculator"
+                className={`absolute bottom-7 right-7 sm:bottom-9 sm:right-9 z-20 w-13 h-13 rounded-2xl flex items-center justify-center shadow-xl cursor-pointer transition-all duration-200 hover:scale-105 active:scale-95 ${
+                  calcOpen
+                    ? "bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900"
+                    : "bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-blue-600/35"
+                }`}
+              >
+                {calcOpen ? (
+                  <X className="w-6 h-6" />
+                ) : (
+                  <Calculator className="w-6 h-6" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* AI Parsed Preview & Confirm Section */}
       {previewRows.length > 0 && (
         <section className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-blue-500/60 p-5 shadow-xl shadow-blue-600/10 animate-fade-up">
@@ -686,12 +1088,14 @@ export default function AiEntryTab({ onSaved }) {
 
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <button
+                type="button"
                 onClick={() => setPreviewRows([])}
                 className="flex-1 sm:flex-none px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
               >
                 Discard
               </button>
               <button
+                type="button"
                 onClick={handleSaveAll}
                 disabled={saving}
                 className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold shadow-md shadow-emerald-600/25 cursor-pointer transition-all active:scale-95"
@@ -719,6 +1123,7 @@ export default function AiEntryTab({ onSaved }) {
                     {row.transaction_type}
                   </span>
                   <button
+                    type="button"
                     onClick={() => removePreviewRow(i)}
                     className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950"
                   >
@@ -892,6 +1297,7 @@ export default function AiEntryTab({ onSaved }) {
                     </td>
                     <td className="p-1.5 text-right">
                       <button
+                        type="button"
                         onClick={() => removePreviewRow(i)}
                         title="Remove row"
                         className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950 cursor-pointer transition-colors"
