@@ -2,7 +2,7 @@ import {
   Wallet,
   RotateCcw,
   Loader2,
-  RefreshCw,
+  Settings,
   Sun,
   Moon,
   Download,
@@ -14,8 +14,7 @@ export default function AppHeader({
   onNavigate,
   resettingDemo,
   onResetDemo,
-  refreshing,
-  onRefresh,
+  onOpenSettings,
   darkMode,
   onToggleTheme,
   canInstall,
@@ -87,14 +86,12 @@ export default function AppHeader({
 
           <button
             type="button"
-            onClick={onRefresh}
-            title="Sync with Supabase"
-            aria-label="Sync with Supabase"
+            onClick={onOpenSettings}
+            title="Settings"
+            aria-label="Settings"
             className="p-2 sm:p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer transition-all duration-200 active:scale-95"
           >
-            <RefreshCw
-              className={`w-4 h-4 ${refreshing ? "animate-spin text-blue-500" : ""}`}
-            />
+            <Settings className="w-4 h-4" />
           </button>
 
           <button

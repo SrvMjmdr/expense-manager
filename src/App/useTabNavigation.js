@@ -22,11 +22,12 @@ export function useTabNavigation() {
 
     function handlePopState(e) {
       const state = e.state;
-      // Ignore pops handled by AiEntryTab overlays (box / calculator / scanModal)
+      // Ignore pops handled by AiEntryTab overlays (box / calculator / scanModal) or Settings
       if (
         state?.view === "box" ||
         state?.view === "calc" ||
-        state?.view === "scanModal"
+        state?.view === "scanModal" ||
+        state?.view === "settings"
       ) {
         return;
       }

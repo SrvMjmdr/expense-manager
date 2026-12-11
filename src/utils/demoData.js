@@ -4,6 +4,12 @@ export const DEFAULT_OPENING_BALANCES = {
   Cash: 100,
 };
 
+export const ZERO_OPENING_BALANCES = {
+  PhonePe: 0,
+  Wallet: 0,
+  Cash: 0,
+};
+
 // Seeded PRNG (Mulberry32) so "Reset to Demo" always loads consistent, balanced data
 function createSeededRandom(seed = 20261211) {
   let a = seed;
@@ -168,8 +174,7 @@ export function generateDemoTransactions() {
   return rows;
 }
 
-export async function resetToDemoData(db) {
-  // 1. Clear all existing rows from Supabase
+async function deleteAllTransactions(db) {
   const { error: deleteError } = await db
     .from("transactions")
     .delete()
@@ -178,6 +183,11 @@ export async function resetToDemoData(db) {
   if (deleteError) {
     throw new Error(`Failed to clear history: ${deleteError.message}`);
   }
+}
+
+export async function resetToDemoData(db) {
+  // 1. Clear all existing rows from Supabase
+  await deleteAllTransactions(db);
 
   // 2. Generate 300 rows covering 3 months & insert in batches of 100
   const demoRows = generateDemoTransactions();
@@ -198,4 +208,13 @@ export async function resetToDemoData(db) {
   );
 
   return demoRows.length;
+}
+
+export async function clearAllData(db) {
+  await deleteAllTransactions(db);
+
+  localStorage.setItem(
+    "opening_balances",
+    JSON.stringify(ZERO_OPENING_BALANCES)
+  );
 }

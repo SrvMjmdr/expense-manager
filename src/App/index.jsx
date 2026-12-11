@@ -4,6 +4,7 @@ import ReportsTab from "../components/ReportsTab";
 import AiEntryTab from "../components/AiEntryTab";
 import StatisticsTab from "../components/StatisticsTab";
 import HistoryTab from "../components/HistoryTab";
+import SettingsModal from "../components/settings";
 import { useTabNavigation } from "./useTabNavigation";
 import { useShareTarget } from "./useShareTarget";
 import { useTransactions } from "./useTransactions";
@@ -14,6 +15,7 @@ import ToastNotification from "./ToastNotification";
 export default function App() {
   const [toastMsg, setToastMsg] = useState("");
   const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [darkMode, setDarkMode] = useState(() => {
     const saved = localStorage.getItem("theme");
@@ -40,10 +42,12 @@ export default function App() {
     loading,
     refreshing,
     resettingDemo,
+    clearingAll,
     demoVersion,
     error,
     loadTransactions,
     handleResetDemo,
+    handleClearAll,
     handleDelete,
   } = useTransactions(showToast);
 
@@ -60,6 +64,32 @@ export default function App() {
     window.addEventListener("beforeinstallprompt", handler);
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    function handlePopState(e) {
+      if (e.state?.view !== "settings") {
+        setSettingsOpen(false);
+      }
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [settingsOpen]);
+
+  function openSettings() {
+    if (settingsOpen) return;
+    window.history.pushState({ view: "settings" }, "");
+    setSettingsOpen(true);
+  }
+
+  function closeSettings() {
+    if (!settingsOpen) return;
+    if (window.history.state?.view === "settings") {
+      window.history.back();
+      return;
+    }
+    setSettingsOpen(false);
+  }
 
   async function handleInstall() {
     if (!deferredPrompt) return;
@@ -81,8 +111,7 @@ export default function App() {
         onNavigate={navigateToTab}
         resettingDemo={resettingDemo}
         onResetDemo={handleResetDemo}
-        refreshing={refreshing}
-        onRefresh={() => loadTransactions(true)}
+        onOpenSettings={openSettings}
         darkMode={darkMode}
         onToggleTheme={() => setDarkMode((prev) => !prev)}
         canInstall={Boolean(deferredPrompt)}
@@ -90,6 +119,20 @@ export default function App() {
       />
 
       <ToastNotification message={toastMsg} />
+
+      {settingsOpen && (
+        <SettingsModal
+          darkMode={darkMode}
+          onToggleTheme={() => setDarkMode((prev) => !prev)}
+          resettingDemo={resettingDemo}
+          onResetDemo={handleResetDemo}
+          clearingAll={clearingAll}
+          onClearAll={handleClearAll}
+          refreshing={refreshing}
+          onRefresh={() => loadTransactions(true)}
+          onClose={closeSettings}
+        />
+      )}
 
       <main
         key={activeTab}
