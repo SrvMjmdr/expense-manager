@@ -21,6 +21,9 @@ import {
   Calculator,
   Delete,
   CornerDownLeft,
+  Undo2,
+  Eraser,
+  RotateCw,
 } from "lucide-react";
 import { db } from "../supabaseClient";
 import { compressImageFile } from "../utils/imageUtils";
@@ -88,6 +91,14 @@ const BOX_CONFIG = {
   },
 };
 
+const EMPTY_UNDO_STACKS = {
+  expensePhonePe: [],
+  expenseWallet: [],
+  incomePhonePe: [],
+  incomeWallet: [],
+  transfers: [],
+};
+
 function getTodayDate() {
   return new Date().toLocaleDateString("en-CA");
 }
@@ -99,7 +110,7 @@ function countLines(text) {
     .filter(Boolean).length;
 }
 
-// Safe arithmetic evaluator (no eval) for the Quick Calculator
+// Safe arithmetic evaluator (no eval) for the Fullscreen Calculator
 function evaluateExpression(rawExpr) {
   if (!rawExpr) return null;
   const cleaned = rawExpr
@@ -210,23 +221,38 @@ export default function AiEntryTab({ onSaved }) {
   const [incomeWallet, setIncomeWallet] = useState("");
   const [transfers, setTransfers] = useState("");
 
+  // Per-box Undo history stacks
+  const [undoStacks, setUndoStacks] = useState(EMPTY_UNDO_STACKS);
+  const lastTypingSnapshotRef = useRef({});
+
   // Fullscreen editor state
   const [expandedBox, setExpandedBox] = useState(null);
   const [isClosingFullscreen, setIsClosingFullscreen] = useState(false);
-  const [viewportMetrics, setViewportMetrics] = useState(null); // { height, top }
+  const [viewportMetrics, setViewportMetrics] = useState(null);
   const fullscreenTextareaRef = useRef(null);
 
-  // Floating Quick Calculator state (inside fullscreen)
+  // Fullscreen Calculator state
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcExpr, setCalcExpr] = useState("");
 
+  // Refs so popstate handler always reads fresh overlay state
+  const expandedBoxRef = useRef(null);
+  const calcOpenRef = useRef(false);
+  expandedBoxRef.current = expandedBox;
+  calcOpenRef.current = calcOpen;
+
+  // Scan & Redo Scan state
   const [splitItems, setSplitItems] = useState(true);
   const [scanningBox, setScanningBox] = useState(null);
   const [scanBanner, setScanBanner] = useState(null);
+  const [lastScanPayload, setLastScanPayload] = useState(null);
+  // lastScanPayload = { base64, mimeType, previewUrl, requestedTargetBox, appliedBoxKey, addedBlock }
 
+  // Analyze & Save state
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [lastFailedAction, setLastFailedAction] = useState(null); // "scan" | "analyze" | null
   const [successMsg, setSuccessMsg] = useState("");
   const [previewRows, setPreviewRows] = useState([]);
 
@@ -258,23 +284,140 @@ export default function AiEntryTab({ onSaved }) {
     countLines(incomeWallet) +
     countLines(transfers);
 
-  function openFullscreenBox(boxKey) {
-    if (expandedBox === boxKey && !isClosingFullscreen) return;
-    setIsClosingFullscreen(false);
-    setExpandedBox(boxKey);
+  // Push a snapshot onto a box's Undo stack (max 30 snapshots per box)
+  function pushUndoSnapshot(boxKey, valueToSave) {
+    setUndoStacks((prev) => {
+      const stack = prev[boxKey] || [];
+      if (stack.length > 0 && stack[stack.length - 1] === valueToSave) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [boxKey]: [...stack.slice(-29), valueToSave],
+      };
+    });
   }
 
-  function closeFullscreenBox() {
-    if (!expandedBox || isClosingFullscreen) return;
-    setIsClosingFullscreen(true);
+  // Handle typing inside a box with smart Undo snapshots (on pause or newline)
+  function handleBoxTextChange(boxKey, nextVal) {
+    const currentVal = boxValues[boxKey];
+    const now = Date.now();
+    const lastSnap = lastTypingSnapshotRef.current[boxKey] || 0;
+    const isMajorBreak =
+      nextVal.endsWith("\n") ||
+      Math.abs(nextVal.length - currentVal.length) > 1 ||
+      now - lastSnap > 700;
+
+    if (isMajorBreak) {
+      pushUndoSnapshot(boxKey, currentVal);
+      lastTypingSnapshotRef.current[boxKey] = now;
+    }
+
+    boxSetters[boxKey](nextVal);
+  }
+
+  function handleUndoBox(boxKey) {
+    const stack = undoStacks[boxKey] || [];
+    if (stack.length === 0) return;
+
+    const previousValue = stack[stack.length - 1];
+    setUndoStacks((prev) => ({
+      ...prev,
+      [boxKey]: prev[boxKey].slice(0, -1),
+    }));
+    lastTypingSnapshotRef.current[boxKey] = 0;
+    boxSetters[boxKey](previousValue);
+  }
+
+  function handleClearBox(boxKey) {
+    const currentVal = boxValues[boxKey];
+    if (!currentVal) return;
+
+    pushUndoSnapshot(boxKey, currentVal);
+    lastTypingSnapshotRef.current[boxKey] = 0;
+    boxSetters[boxKey]("");
+    fullscreenTextareaRef.current?.focus();
+  }
+
+  // Visual animation for closing fullscreen box editor
+  function triggerCloseFullscreenVisual() {
     setCalcOpen(false);
+    setCalcExpr("");
+    setIsClosingFullscreen(true);
     setTimeout(() => {
       setExpandedBox(null);
       setIsClosingFullscreen(false);
     }, 190);
   }
 
-  // Keep fullscreen editor & floating calculator locked above the mobile virtual keyboard
+  // Open a box in Fullscreen and push a history state so Android Back Gesture closes it
+  function openFullscreenBox(boxKey) {
+    if (expandedBox === boxKey && !isClosingFullscreen) return;
+    setIsClosingFullscreen(false);
+    setCalcOpen(false);
+    setCalcExpr("");
+    window.history.pushState({ view: "box", box: boxKey }, "");
+    setExpandedBox(boxKey);
+  }
+
+  // Close Fullscreen via Done button or Escape (keeps browser history balanced)
+  function closeFullscreenBox() {
+    if (!expandedBox || isClosingFullscreen) return;
+    if (window.history.state?.view === "box") {
+      window.history.back();
+      return;
+    }
+    triggerCloseFullscreenVisual();
+  }
+
+  // Open Calculator and push a history state so Android Back Gesture returns to Box Editor
+  function openCalculator() {
+    fullscreenTextareaRef.current?.blur();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setCalcExpr("");
+    window.history.pushState({ view: "calc", box: expandedBox }, "");
+    setCalcOpen(true);
+  }
+
+  // Close Calculator via X / Close / Insert / Escape (clears value & pops history)
+  function closeCalculator() {
+    setCalcExpr("");
+    if (window.history.state?.view === "calc") {
+      window.history.back();
+      return;
+    }
+    setCalcOpen(false);
+  }
+
+  // Intercept Android Edge-Swipe Back Gesture for Calculator & Fullscreen Box Editor
+  useEffect(() => {
+    function handlePopState(e) {
+      const state = e.state;
+
+      // Layer 3 -> Layer 2: Back from Calculator returns to Fullscreen Box Editor
+      if (calcOpenRef.current && state?.view !== "calc") {
+        setCalcExpr("");
+        setCalcOpen(false);
+        return;
+      }
+
+      // Layer 2 -> Layer 1: Back from Box Editor returns to AI Entry Tab
+      if (
+        expandedBoxRef.current &&
+        state?.view !== "box" &&
+        state?.view !== "calc"
+      ) {
+        triggerCloseFullscreenVisual();
+      }
+    }
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  // Keep fullscreen editor locked cleanly above the mobile virtual keyboard
   useEffect(() => {
     if (!expandedBox) {
       setViewportMetrics(null);
@@ -299,7 +442,7 @@ export default function AiEntryTab({ onSaved }) {
     };
   }, [expandedBox]);
 
-  // Auto-focus textarea & lock background scroll when fullscreen opens
+  // Focus textarea ONLY when a box first opens (never re-runs when calcOpen changes)
   useEffect(() => {
     if (!expandedBox) return;
 
@@ -315,43 +458,91 @@ export default function AiEntryTab({ onSaved }) {
       }
     }, 50);
 
+    return () => {
+      clearTimeout(timer);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [expandedBox]);
+
+  // Keyboard shortcuts (Escape + PC numpad while calculator is open)
+  useEffect(() => {
+    if (!expandedBox) return;
+
     function handleKeyDown(e) {
       if (e.key === "Escape") {
         if (calcOpen) {
-          setCalcOpen(false);
+          closeCalculator();
         } else {
           closeFullscreenBox();
+        }
+        return;
+      }
+
+      if (calcOpen) {
+        if (/^[0-9+\-*/().]$/.test(e.key)) {
+          e.preventDefault();
+          setCalcExpr((prev) => prev + e.key);
+        } else if (e.key === "Backspace") {
+          e.preventDefault();
+          setCalcExpr((prev) => prev.slice(0, -1));
+        } else if (e.key === "Delete" || e.key.toLowerCase() === "c") {
+          e.preventDefault();
+          setCalcExpr("");
+        } else if (e.key === "Enter" || e.key === "=") {
+          e.preventDefault();
+          const res = evaluateExpression(calcExpr);
+          if (res !== null) setCalcExpr(res);
         }
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      clearTimeout(timer);
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [expandedBox, calcOpen]);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [expandedBox, calcOpen, calcExpr]);
 
-  function appendLinesToBox(boxKey, lines) {
+  // Append newly scanned lines into the chosen textarea (with Undo snapshot)
+  function appendLinesToBox(boxKey, lines, stripPreviousBlock = "") {
     const setter = boxSetters[boxKey] || setExpensePhonePe;
-    const block = lines.join("\n");
-    setter((prev) => (prev.trim() ? `${prev.trimEnd()}\n${block}` : block));
-  }
+    const currentVal = boxValues[boxKey] || "";
+    pushUndoSnapshot(boxKey, currentVal);
 
-  async function scanReceiptFile(file, targetBox = "auto") {
-    if (!file || !file.type.startsWith("image/")) {
-      setErrorMsg("Please select a valid image file.");
-      return;
+    let baseText = currentVal;
+    if (stripPreviousBlock && baseText.endsWith(stripPreviousBlock)) {
+      baseText = baseText
+        .slice(0, baseText.length - stripPreviousBlock.length)
+        .trimEnd();
     }
 
+    const block = lines.join("\n");
+    setter(baseText.trim() ? `${baseText.trimEnd()}\n${block}` : block);
+    return block;
+  }
+
+  // Send compressed image to /api/scan-receipt (used by initial scan AND Redo Scan)
+  async function runReceiptScan({
+    base64,
+    mimeType,
+    previewUrl,
+    targetBox = "auto",
+    isRedo = false,
+  }) {
     setErrorMsg("");
+    setLastFailedAction(null);
     setSuccessMsg("");
     setScanningBox(targetBox);
 
-    try {
-      const { base64, mimeType, previewUrl } = await compressImageFile(file);
+    // Save payload immediately so even if the network/API fails, user can click Redo Scan
+    const prevPayload = lastScanPayload;
+    setLastScanPayload({
+      base64,
+      mimeType,
+      previewUrl,
+      requestedTargetBox: targetBox,
+      appliedBoxKey: isRedo ? prevPayload?.appliedBoxKey : null,
+      addedBlock: isRedo ? prevPayload?.addedBlock : "",
+    });
 
+    try {
       const res = await fetch("/api/scan-receipt", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -369,16 +560,46 @@ export default function AiEntryTab({ onSaved }) {
       }
 
       if (!data.lines || data.lines.length === 0) {
+        setLastFailedAction("scan");
         setErrorMsg(
           data.summary || "Could not detect any transaction in that image."
         );
       } else {
         const chosenBox = data.targetBox || "expensePhonePe";
-        appendLinesToBox(chosenBox, data.lines);
+
+        // If Redo Scan put lines in a different box earlier, strip them from the old box too
+        let stripFromChosen = "";
+        if (isRedo && prevPayload?.addedBlock && prevPayload?.appliedBoxKey) {
+          if (prevPayload.appliedBoxKey === chosenBox) {
+            stripFromChosen = prevPayload.addedBlock;
+          } else {
+            const oldKey = prevPayload.appliedBoxKey;
+            const oldVal = boxValues[oldKey] || "";
+            if (oldVal.endsWith(prevPayload.addedBlock)) {
+              pushUndoSnapshot(oldKey, oldVal);
+              boxSetters[oldKey](
+                oldVal
+                  .slice(0, oldVal.length - prevPayload.addedBlock.length)
+                  .trimEnd()
+              );
+            }
+          }
+        }
+
+        const addedBlock = appendLinesToBox(chosenBox, data.lines, stripFromChosen);
 
         if (totalLines === 0 && /^\d{4}-\d{2}-\d{2}$/.test(data.detectedDate)) {
           setDate(data.detectedDate);
         }
+
+        setLastScanPayload({
+          base64,
+          mimeType,
+          previewUrl,
+          requestedTargetBox: targetBox,
+          appliedBoxKey: chosenBox,
+          addedBlock,
+        });
 
         setScanBanner({
           previewUrl,
@@ -388,10 +609,38 @@ export default function AiEntryTab({ onSaved }) {
         });
       }
     } catch (err) {
+      setLastFailedAction("scan");
       setErrorMsg(err.message || "Failed to scan receipt.");
     } finally {
       setScanningBox(null);
     }
+  }
+
+  async function scanReceiptFile(file, targetBox = "auto") {
+    if (!file || !file.type.startsWith("image/")) {
+      setErrorMsg("Please select a valid image file.");
+      return;
+    }
+
+    setScanningBox(targetBox);
+    try {
+      const compressed = await compressImageFile(file);
+      await runReceiptScan({ ...compressed, targetBox, isRedo: false });
+    } catch (err) {
+      setErrorMsg(err.message || "Could not process image.");
+      setScanningBox(null);
+    }
+  }
+
+  async function handleRedoScan() {
+    if (!lastScanPayload || scanningBox) return;
+    await runReceiptScan({
+      base64: lastScanPayload.base64,
+      mimeType: lastScanPayload.mimeType,
+      previewUrl: lastScanPayload.previewUrl,
+      targetBox: lastScanPayload.requestedTargetBox || "auto",
+      isRedo: true,
+    });
   }
 
   scanReceiptRef.current = scanReceiptFile;
@@ -417,7 +666,11 @@ export default function AiEntryTab({ onSaved }) {
     const params = new URLSearchParams(window.location.search);
     if (params.get("shared") !== "1") return;
 
-    window.history.replaceState({}, "", "/");
+    window.history.replaceState(
+      window.history.state || { view: "tab", tab: "entry" },
+      "",
+      "/"
+    );
 
     (async () => {
       if (!("caches" in window)) return;
@@ -460,17 +713,25 @@ export default function AiEntryTab({ onSaved }) {
   }, [expandedBox]);
 
   function fillDemo() {
+    pushUndoSnapshot("expensePhonePe", expensePhonePe);
+    pushUndoSnapshot("expenseWallet", expenseWallet);
+    pushUndoSnapshot("incomePhonePe", incomePhonePe);
+    pushUndoSnapshot("incomeWallet", incomeWallet);
+    pushUndoSnapshot("transfers", transfers);
+
     setExpensePhonePe("500 mobile recharge\n150 sensodyne");
     setExpenseWallet("30 rail\n80 maggie");
     setIncomePhonePe("1500 freelance payment");
     setIncomeWallet("300 allowance to buy groceries");
     setTransfers("8000 pw travel kolkata\n300 wc shopping");
     setErrorMsg("");
+    setLastFailedAction(null);
   }
 
-  async function handleAnalyze(e) {
-    e.preventDefault();
+  // Analyze (also called by Redo Analyze button)
+  async function runAnalyze() {
     setErrorMsg("");
+    setLastFailedAction(null);
     setSuccessMsg("");
     setAnalyzing(true);
 
@@ -494,15 +755,22 @@ export default function AiEntryTab({ onSaved }) {
       }
 
       if (!data.transactions || data.transactions.length === 0) {
+        setLastFailedAction("analyze");
         setErrorMsg("Gemini did not find any valid transactions to add.");
       } else {
         setPreviewRows(data.transactions);
       }
     } catch (err) {
+      setLastFailedAction("analyze");
       setErrorMsg(err.message);
     } finally {
       setAnalyzing(false);
     }
+  }
+
+  function handleAnalyze(e) {
+    e.preventDefault();
+    runAnalyze();
   }
 
   function updatePreviewRow(index, field, value) {
@@ -535,6 +803,8 @@ export default function AiEntryTab({ onSaved }) {
       const count = previewRows.length;
       setPreviewRows([]);
       setScanBanner(null);
+      setLastScanPayload(null);
+      setUndoStacks(EMPTY_UNDO_STACKS);
       setExpensePhonePe("");
       setExpenseWallet("");
       setIncomePhonePe("");
@@ -547,19 +817,8 @@ export default function AiEntryTab({ onSaved }) {
     setSaving(false);
   }
 
-  // Quick Calculator controls
+  // Calculator actions
   const calcLiveResult = evaluateExpression(calcExpr);
-
-  function toggleCalculator() {
-    setCalcOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        // Hide mobile keyboard so the calculator has full room
-        fullscreenTextareaRef.current?.blur();
-      }
-      return next;
-    });
-  }
 
   function handleCalcPress(token) {
     if (token === "C") {
@@ -582,33 +841,30 @@ export default function AiEntryTab({ onSaved }) {
   function insertCalcResultIntoBox() {
     const val = calcLiveResult ?? (calcExpr.trim() || "");
     if (!val || !expandedBox) return;
-    const setter = boxSetters[expandedBox];
 
-    setter((prev) => {
-      if (!prev.trim()) return `${val} `;
-      if (prev.endsWith("\n") || prev.endsWith(" ")) return `${prev}${val} `;
-      return `${prev}\n${val} `;
+    const currentVal = boxValues[expandedBox] || "";
+    pushUndoSnapshot(expandedBox, currentVal);
+
+    boxSetters[expandedBox](() => {
+      if (!currentVal.trim()) return `${val} `;
+      if (currentVal.endsWith("\n") || currentVal.endsWith(" ")) {
+        return `${currentVal}${val} `;
+      }
+      return `${currentVal}\n${val} `;
     });
 
-    setCalcOpen(false);
-    setTimeout(() => {
-      const el = fullscreenTextareaRef.current;
-      if (el) {
-        el.focus();
-        const len = el.value.length;
-        el.setSelectionRange(len, len);
-      }
-    }, 40);
+    // Clear value and pop calculator history cleanly
+    closeCalculator();
   }
 
   function BoxScanButtons({ boxKey, size = "sm" }) {
     const isBusy = scanningBox === boxKey;
-    const pad = size === "lg" ? "p-2" : "p-1.5";
+    const pad = size === "lg" ? "px-2.5 py-1.5" : "p-1.5";
     const iconSize = size === "lg" ? "w-4 h-4" : "w-3.5 h-3.5";
 
     return (
       <div
-        className="flex items-center gap-1"
+        className="flex items-center gap-1.5"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -616,22 +872,24 @@ export default function AiEntryTab({ onSaved }) {
           disabled={Boolean(scanningBox)}
           onClick={() => triggerPicker(boxKey, true)}
           title="Scan bill with camera"
-          className={`${pad} rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-500 dark:text-slate-400 disabled:opacity-50 cursor-pointer transition-colors`}
+          className={`${pad} rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-600 dark:text-slate-300 disabled:opacity-50 cursor-pointer transition-colors flex items-center gap-1 text-xs font-semibold`}
         >
           {isBusy ? (
             <Loader2 className={`${iconSize} animate-spin text-blue-500`} />
           ) : (
             <Camera className={iconSize} />
           )}
+          {size === "lg" && <span className="hidden sm:inline">Scan</span>}
         </button>
         <button
           type="button"
           disabled={Boolean(scanningBox)}
           onClick={() => triggerPicker(boxKey, false)}
           title="Upload bill or screenshot"
-          className={`${pad} rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-500 dark:text-slate-400 disabled:opacity-50 cursor-pointer transition-colors`}
+          className={`${pad} rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400 text-slate-600 dark:text-slate-300 disabled:opacity-50 cursor-pointer transition-colors flex items-center gap-1 text-xs font-semibold`}
         >
           <Upload className={iconSize} />
+          {size === "lg" && <span className="hidden sm:inline">Upload</span>}
         </button>
       </div>
     );
@@ -695,7 +953,7 @@ export default function AiEntryTab({ onSaved }) {
 
         <textarea
           value={val}
-          onChange={(e) => boxSetters[boxKey](e.target.value)}
+          onChange={(e) => handleBoxTextChange(boxKey, e.target.value)}
           onClick={(e) => {
             e.stopPropagation();
             openFullscreenBox(boxKey);
@@ -709,244 +967,346 @@ export default function AiEntryTab({ onSaved }) {
 
   const activeFullCfg = expandedBox ? BOX_CONFIG[expandedBox] : null;
   const ActiveFullIcon = activeFullCfg?.Icon;
+  const canUndoActiveBox = expandedBox
+    ? (undoStacks[expandedBox]?.length || 0) > 0
+    : false;
+  const canClearActiveBox = expandedBox
+    ? Boolean(boxValues[expandedBox]?.length)
+    : false;
 
-  // Rendered into document.body via Portal so it always sits above header & bottom nav
+  // Fullscreen Note Editor + Fullscreen Calculator rendered via Portal into document.body
   const fullscreenOverlay =
     expandedBox && activeFullCfg
       ? createPortal(
-          <div
-            style={
-              viewportMetrics
-                ? {
-                    height: `${viewportMetrics.height}px`,
-                    top: `${viewportMetrics.top}px`,
-                  }
-                : undefined
-            }
-            className={`fixed inset-x-0 top-0 h-[100dvh] z-[100] flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${
-              isClosingFullscreen
-                ? "animate-backdrop-out"
-                : "animate-backdrop-in"
-            }`}
-          >
+          <>
+            {/* FULLSCREEN BOX EDITOR */}
             <div
-              className={`flex-1 flex flex-col max-w-4xl w-full mx-auto h-full min-h-0 ${
+              style={
+                !calcOpen && viewportMetrics
+                  ? {
+                      height: `${viewportMetrics.height}px`,
+                      top: `${viewportMetrics.top}px`,
+                    }
+                  : undefined
+              }
+              className={`fixed inset-x-0 top-0 h-[100dvh] z-[100] flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${
                 isClosingFullscreen
-                  ? "animate-fullscreen-out"
-                  : "animate-fullscreen-in"
+                  ? "animate-backdrop-out"
+                  : "animate-backdrop-in"
               }`}
             >
-              {/* Fullscreen Top Bar */}
-              <div className="px-3.5 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${activeFullCfg.iconBg}`}
-                  >
-                    {ActiveFullIcon && <ActiveFullIcon className="w-4 h-4" />}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h3 className="text-sm sm:text-lg font-extrabold truncate">
-                        {activeFullCfg.title}
-                      </h3>
-                      <span
-                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${activeFullCfg.badgeBg}`}
-                      >
-                        {countLines(boxValues[expandedBox])}
-                      </span>
+              <div
+                className={`flex-1 flex flex-col max-w-4xl w-full mx-auto h-full min-h-0 ${
+                  isClosingFullscreen
+                    ? "animate-fullscreen-out"
+                    : "animate-fullscreen-in"
+                }`}
+              >
+                {/* Row 1: Box Title + Done Button */}
+                <div className="px-3.5 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${activeFullCfg.iconBg}`}
+                    >
+                      {ActiveFullIcon && <ActiveFullIcon className="w-4 h-4" />}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm sm:text-lg font-extrabold truncate">
+                          {activeFullCfg.title}
+                        </h3>
+                        <span
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${activeFullCfg.badgeBg}`}
+                        >
+                          {countLines(boxValues[expandedBox])} line(s)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {activeFullCfg.subtitle}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {activeFullCfg.subtitle}
-                    </p>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {activeFullCfg.canScan && (
-                    <BoxScanButtons boxKey={expandedBox} size="lg" />
-                  )}
                   <button
                     type="button"
                     onClick={closeFullscreenBox}
-                    className="flex items-center gap-1 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/25 cursor-pointer transition-all active:scale-95"
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/25 cursor-pointer transition-all active:scale-95 shrink-0"
                   >
                     <Check className="w-4 h-4" />
                     <span>Done</span>
                   </button>
                 </div>
-              </div>
 
-              {/* Transfer Shorthand Helper Bar */}
-              {expandedBox === "transfers" && (
-                <div className="px-3.5 sm:px-6 py-2 bg-sky-50/70 dark:bg-sky-950/30 border-b border-sky-200/60 dark:border-sky-900/50 flex items-center gap-2 overflow-x-auto text-xs shrink-0">
-                  <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
-                    Code:
-                  </span>
-                  {[
-                    { code: "pw", label: "pw (PhonePe→Wallet)" },
-                    { code: "wc", label: "wc (Wallet→Cash)" },
-                    { code: "cw", label: "cw (Cash→Wallet)" },
-                    { code: "wp", label: "wp (Wallet→PhonePe)" },
-                  ].map((item) => (
+                {/* Row 2: Undo, Clear & Scan/Upload Action Bar (All 5 Boxes) */}
+                <div className="px-3.5 sm:px-6 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/70 flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2">
                     <button
-                      key={item.code}
                       type="button"
-                      onClick={() => {
-                        boxSetters.transfers((prev) =>
-                          prev && !prev.endsWith(" ") && !prev.endsWith("\n")
-                            ? `${prev} ${item.code} `
-                            : `${prev}${item.code} `
-                        );
-                        fullscreenTextareaRef.current?.focus();
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 font-semibold whitespace-nowrap hover:bg-sky-100 dark:hover:bg-sky-900/60 cursor-pointer transition-colors"
+                      disabled={!canUndoActiveBox}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleUndoBox(expandedBox)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-400 text-slate-700 dark:text-slate-200 disabled:opacity-40 text-xs font-semibold cursor-pointer transition-all active:scale-95"
                     >
-                      {item.label}
+                      <Undo2 className="w-3.5 h-3.5" />
+                      <span>Undo</span>
                     </button>
-                  ))}
-                </div>
-              )}
 
-              {/* Large Fullscreen Writing Area */}
-              <div className="relative flex-1 min-h-0 flex flex-col p-3.5 sm:p-6">
-                <textarea
-                  ref={fullscreenTextareaRef}
-                  value={boxValues[expandedBox]}
-                  onChange={(e) => boxSetters[expandedBox](e.target.value)}
-                  placeholder={activeFullCfg.placeholder}
-                  className="w-full flex-1 min-h-0 p-4 sm:p-5 pb-20 rounded-2xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-lg sm:text-2xl leading-relaxed font-mono placeholder:text-slate-400/70 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
-                />
+                    <button
+                      type="button"
+                      disabled={!canClearActiveBox}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleClearBox(expandedBox)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 text-slate-700 dark:text-slate-200 disabled:opacity-40 text-xs font-semibold cursor-pointer transition-all active:scale-95"
+                    >
+                      <Eraser className="w-3.5 h-3.5" />
+                      <span>Clear</span>
+                    </button>
+                  </div>
 
-                {/* FLOATING QUICK CALCULATOR POPOVER */}
-                {calcOpen && (
-                  <div className="absolute bottom-20 right-4 sm:right-6 z-20 w-[min(18.5rem,calc(100vw-2rem))] rounded-2xl backdrop-blur-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 shadow-2xl shadow-slate-950/40 p-3.5 animate-pop">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                        <Calculator className="w-3.5 h-3.5 text-blue-500" />
-                        Quick Calculator
-                      </span>
+                  <div className="flex items-center gap-1.5">
+                    {activeFullCfg.canScan && (
+                      <BoxScanButtons boxKey={expandedBox} size="lg" />
+                    )}
+                    {lastScanPayload && activeFullCfg.canScan && (
                       <button
                         type="button"
-                        onClick={() => setCalcOpen(false)}
-                        aria-label="Close calculator"
-                        className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        disabled={Boolean(scanningBox)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={handleRedoScan}
+                        title="Redo last AI bill scan"
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 disabled:opacity-50 text-xs font-semibold cursor-pointer transition-colors"
                       >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    {/* Display Screen */}
-                    <div className="p-2.5 mb-2.5 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-right font-mono">
-                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate min-h-[16px]">
-                        {calcExpr || "0"}
-                      </div>
-                      <div className="text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums truncate">
-                        {calcLiveResult !== null ? `= ${calcLiveResult}` : "—"}
-                      </div>
-                    </div>
-
-                    {/* Keypad */}
-                    <div className="grid grid-cols-4 gap-1.5 text-sm font-bold">
-                      {[
-                        {
-                          label: "C",
-                          val: "C",
-                          style:
-                            "bg-rose-500/15 text-rose-600 dark:text-rose-400",
-                        },
-                        { label: "(", val: "(", style: "bg-slate-100 dark:bg-slate-800" },
-                        { label: ")", val: ")", style: "bg-slate-100 dark:bg-slate-800" },
-                        {
-                          label: "÷",
-                          val: "/",
-                          style:
-                            "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-                        },
-                        { label: "7", val: "7" },
-                        { label: "8", val: "8" },
-                        { label: "9", val: "9" },
-                        {
-                          label: "×",
-                          val: "*",
-                          style:
-                            "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-                        },
-                        { label: "4", val: "4" },
-                        { label: "5", val: "5" },
-                        { label: "6", val: "6" },
-                        {
-                          label: "−",
-                          val: "-",
-                          style:
-                            "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-                        },
-                        { label: "1", val: "1" },
-                        { label: "2", val: "2" },
-                        { label: "3", val: "3" },
-                        {
-                          label: "+",
-                          val: "+",
-                          style:
-                            "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-                        },
-                        { label: "0", val: "0" },
-                        { label: ".", val: "." },
-                        { label: "BACK", val: "BACK", isBackspace: true },
-                        { label: "=", val: "=", style: "bg-blue-600 text-white" },
-                      ].map((btn) => (
-                        <button
-                          key={btn.label}
-                          type="button"
-                          onClick={() => handleCalcPress(btn.val)}
-                          className={`h-10 rounded-xl flex items-center justify-center cursor-pointer transition-transform active:scale-90 ${
-                            btn.style ||
-                            "bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100"
+                        <RotateCw
+                          className={`w-3.5 h-3.5 ${
+                            scanningBox ? "animate-spin" : ""
                           }`}
-                        >
-                          {btn.isBackspace ? (
-                            <Delete className="w-4 h-4" />
-                          ) : (
-                            btn.label
-                          )}
-                        </button>
-                      ))}
+                        />
+                        <span className="hidden sm:inline">Redo Scan</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Transfer Shorthand Helper Bar */}
+                {expandedBox === "transfers" && (
+                  <div className="px-3.5 sm:px-6 py-2 bg-sky-50/70 dark:bg-sky-950/30 border-b border-sky-200/60 dark:border-sky-900/50 flex items-center gap-2 overflow-x-auto text-xs shrink-0">
+                    <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
+                      Code:
+                    </span>
+                    {[
+                      { code: "pw", label: "pw (PhonePe→Wallet)" },
+                      { code: "wc", label: "wc (Wallet→Cash)" },
+                      { code: "cw", label: "cw (Cash→Wallet)" },
+                      { code: "wp", label: "wp (Wallet→PhonePe)" },
+                    ].map((item) => (
+                      <button
+                        key={item.code}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          pushUndoSnapshot("transfers", boxValues.transfers);
+                          boxSetters.transfers((prev) =>
+                            prev && !prev.endsWith(" ") && !prev.endsWith("\n")
+                              ? `${prev} ${item.code} `
+                              : `${prev}${item.code} `
+                          );
+                          fullscreenTextareaRef.current?.focus();
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 font-semibold whitespace-nowrap hover:bg-sky-100 dark:hover:bg-sky-900/60 cursor-pointer transition-colors"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Large Fullscreen Writing Area */}
+                <div className="relative flex-1 min-h-0 flex flex-col p-3.5 sm:p-6">
+                  <textarea
+                    ref={fullscreenTextareaRef}
+                    value={boxValues[expandedBox]}
+                    onChange={(e) =>
+                      handleBoxTextChange(expandedBox, e.target.value)
+                    }
+                    readOnly={calcOpen}
+                    tabIndex={calcOpen ? -1 : 0}
+                    placeholder={activeFullCfg.placeholder}
+                    className="w-full flex-1 min-h-0 p-4 sm:p-5 pb-20 rounded-2xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-lg sm:text-2xl leading-relaxed font-mono placeholder:text-slate-400/70 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
+                  />
+
+                  {/* FLOATING CALCULATOR LAUNCH BUTTON */}
+                  {!calcOpen && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={openCalculator}
+                      title="Open Fullscreen Calculator"
+                      aria-label="Open Fullscreen Calculator"
+                      className="absolute bottom-6 right-6 sm:bottom-8 sm:right-8 z-20 w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-xl shadow-blue-600/40 flex items-center justify-center cursor-pointer transition-all duration-200 hover:scale-105 active:scale-95 touch-manipulation"
+                    >
+                      <Calculator className="w-6 h-6" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* FULLSCREEN CALCULATOR OVERLAY (Zero phone keyboard, auto-clears on close) */}
+            {calcOpen && (
+              <div className="fixed inset-0 h-[100dvh] z-[110] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col animate-fullscreen-in select-none">
+                <div className="flex-1 flex flex-col max-w-lg w-full mx-auto h-full min-h-0 p-4 sm:p-6 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                  {/* Calculator Header */}
+                  <div className="flex items-center justify-between gap-3 pb-3 shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-600/25 shrink-0">
+                        <Calculator className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="text-base sm:text-lg font-extrabold leading-tight">
+                          Calculator
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          For {activeFullCfg.title}
+                        </p>
+                      </div>
                     </div>
 
-                    {/* Insert Result Button */}
+                    <button
+                      type="button"
+                      onClick={closeCalculator}
+                      aria-label="Close calculator and clear"
+                      className="w-11 h-11 rounded-xl bg-slate-200/80 dark:bg-slate-800 hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors active:scale-95 touch-manipulation"
+                    >
+                      <X className="w-6 h-6" />
+                    </button>
+                  </div>
+
+                  {/* Oversized Display Screen */}
+                  <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 mb-4 shadow-xs flex flex-col justify-end items-end min-h-[135px] sm:min-h-[160px] font-mono shrink-0">
+                    <div className="w-full text-right text-xl sm:text-2xl text-slate-500 dark:text-slate-400 break-all leading-snug min-h-[32px]">
+                      {calcExpr
+                        ? calcExpr.replace(/\*/g, "×").replace(/\//g, "÷")
+                        : "0"}
+                    </div>
+                    <div className="w-full text-right text-4xl sm:text-5xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums truncate mt-2">
+                      {calcLiveResult !== null ? `= ${calcLiveResult}` : "0"}
+                    </div>
+                  </div>
+
+                  {/* Full-Height Big Keypad */}
+                  <div className="flex-1 min-h-0 grid grid-cols-4 grid-rows-5 gap-2.5 sm:gap-3">
+                    {[
+                      {
+                        label: "C",
+                        val: "C",
+                        style:
+                          "bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400",
+                      },
+                      {
+                        label: "(",
+                        val: "(",
+                        style:
+                          "bg-slate-200/75 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200",
+                      },
+                      {
+                        label: ")",
+                        val: ")",
+                        style:
+                          "bg-slate-200/75 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200",
+                      },
+                      {
+                        label: "÷",
+                        val: "/",
+                        style:
+                          "bg-blue-500/15 hover:bg-blue-500/25 text-blue-600 dark:text-blue-400 text-3xl",
+                      },
+                      { label: "7", val: "7" },
+                      { label: "8", val: "8" },
+                      { label: "9", val: "9" },
+                      {
+                        label: "×",
+                        val: "*",
+                        style:
+                          "bg-blue-500/15 hover:bg-blue-500/25 text-blue-600 dark:text-blue-400 text-3xl",
+                      },
+                      { label: "4", val: "4" },
+                      { label: "5", val: "5" },
+                      { label: "6", val: "6" },
+                      {
+                        label: "−",
+                        val: "-",
+                        style:
+                          "bg-blue-500/15 hover:bg-blue-500/25 text-blue-600 dark:text-blue-400 text-3xl",
+                      },
+                      { label: "1", val: "1" },
+                      { label: "2", val: "2" },
+                      { label: "3", val: "3" },
+                      {
+                        label: "+",
+                        val: "+",
+                        style:
+                          "bg-blue-500/15 hover:bg-blue-500/25 text-blue-600 dark:text-blue-400 text-3xl",
+                      },
+                      { label: "0", val: "0" },
+                      { label: ".", val: "." },
+                      {
+                        label: "BACK",
+                        val: "BACK",
+                        isBackspace: true,
+                        style:
+                          "bg-slate-200/75 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200",
+                      },
+                      {
+                        label: "=",
+                        val: "=",
+                        style:
+                          "bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-600/30 text-3xl",
+                      },
+                    ].map((btn) => (
+                      <button
+                        key={btn.label}
+                        type="button"
+                        onClick={() => handleCalcPress(btn.val)}
+                        className={`rounded-2xl text-2xl sm:text-3xl font-bold flex items-center justify-center cursor-pointer transition-transform active:scale-95 touch-manipulation ${
+                          btn.style ||
+                          "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs"
+                        }`}
+                      >
+                        {btn.isBackspace ? (
+                          <Delete className="w-7 h-7" />
+                        ) : (
+                          btn.label
+                        )}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Bottom Action Row */}
+                  <div className="mt-4 flex items-center gap-3 shrink-0">
+                    <button
+                      type="button"
+                      onClick={closeCalculator}
+                      className="px-5 py-4 rounded-2xl bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300/70 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm sm:text-base font-bold cursor-pointer transition-all active:scale-95 touch-manipulation"
+                    >
+                      Close
+                    </button>
                     <button
                       type="button"
                       disabled={!calcLiveResult && !calcExpr.trim()}
                       onClick={insertCalcResultIntoBox}
-                      className="mt-2.5 w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                      className="flex-1 py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm sm:text-base font-bold shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 touch-manipulation"
                     >
-                      <CornerDownLeft className="w-3.5 h-3.5" />
-                      Insert {calcLiveResult ? calcLiveResult : "Number"} into
-                      Box
+                      <CornerDownLeft className="w-5 h-5" />
+                      <span>
+                        Insert {calcLiveResult ? calcLiveResult : "Result"} into
+                        Box
+                      </span>
                     </button>
                   </div>
-                )}
-
-                {/* FLOATING CALCULATOR ICON (Always visible above keyboard) */}
-                <button
-                  type="button"
-                  onClick={toggleCalculator}
-                  title="Quick Calculator"
-                  aria-label="Quick Calculator"
-                  className={`absolute bottom-6 right-6 sm:bottom-8 sm:right-8 z-20 w-14 h-14 rounded-2xl flex items-center justify-center shadow-xl cursor-pointer transition-all duration-200 hover:scale-105 active:scale-95 ${
-                    calcOpen
-                      ? "bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900"
-                      : "bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-blue-600/40"
-                  }`}
-                >
-                  {calcOpen ? (
-                    <X className="w-6 h-6" />
-                  ) : (
-                    <Calculator className="w-6 h-6" />
-                  )}
-                </button>
+                </div>
               </div>
-            </div>
-          </div>,
+            )}
+          </>,
           document.body
         )
       : null;
@@ -1045,10 +1405,10 @@ export default function AiEntryTab({ onSaved }) {
           </div>
         </div>
 
-        {/* Scanned Receipt Confirmation Banner */}
+        {/* Scanned Receipt Confirmation Banner (with Redo Scan) */}
         {scanBanner && (
-          <div className="rounded-2xl bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 p-3.5 flex items-center justify-between gap-3 animate-pop">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="rounded-2xl bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 p-3.5 flex flex-wrap items-center justify-between gap-3 animate-pop">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
               <img
                 src={scanBanner.previewUrl}
                 alt="Scanned receipt thumbnail"
@@ -1063,14 +1423,32 @@ export default function AiEntryTab({ onSaved }) {
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setScanBanner(null)}
-              aria-label="Dismiss banner"
-              className="p-1.5 rounded-lg text-blue-500 hover:bg-blue-100 dark:hover:bg-blue-900 cursor-pointer shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {lastScanPayload && (
+                <button
+                  type="button"
+                  disabled={Boolean(scanningBox)}
+                  onClick={handleRedoScan}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer transition-all active:scale-95"
+                >
+                  <RotateCw
+                    className={`w-3.5 h-3.5 ${
+                      scanningBox ? "animate-spin" : ""
+                    }`}
+                  />
+                  <span>{scanningBox ? "Scanning..." : "Redo Scan"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setScanBanner(null)}
+                aria-label="Dismiss banner"
+                className="p-1.5 rounded-lg text-blue-500 hover:bg-blue-100 dark:hover:bg-blue-900 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1106,30 +1484,66 @@ export default function AiEntryTab({ onSaved }) {
           "min-h-[95px]"
         )}
 
-        {/* Submit Bar & Status Alerts */}
+        {/* Submit Bar & Status Alerts (with Retry/Redo on failure) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="submit"
-            disabled={analyzing || Boolean(scanningBox) || totalLines === 0}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:brightness-110 disabled:opacity-50 disabled:hover:brightness-100 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98]"
-          >
-            {analyzing ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Analyzing {totalLines} line(s)...
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4" />
-                Analyze with Gemini AI {totalLines > 0 ? `(${totalLines})` : ""}
-              </>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <button
+              type="submit"
+              disabled={analyzing || Boolean(scanningBox) || totalLines === 0}
+              className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:brightness-110 disabled:opacity-50 disabled:hover:brightness-100 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98]"
+            >
+              {analyzing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Analyzing {totalLines} line(s)...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  Analyze with Gemini AI {totalLines > 0 ? `(${totalLines})` : ""}
+                </>
+              )}
+            </button>
+
+            {lastScanPayload && !scanBanner && (
+              <button
+                type="button"
+                disabled={Boolean(scanningBox)}
+                onClick={handleRedoScan}
+                className="flex items-center justify-center gap-1.5 px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold cursor-pointer transition-all active:scale-95 disabled:opacity-50"
+              >
+                <RotateCw
+                  className={`w-4 h-4 ${scanningBox ? "animate-spin" : ""}`}
+                />
+                <span>Redo Scan</span>
+              </button>
             )}
-          </button>
+          </div>
 
           {errorMsg && (
-            <div className="flex items-center gap-2 text-sm font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-4 py-2 rounded-xl animate-pop">
+            <div className="flex flex-wrap items-center gap-2.5 text-sm font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-4 py-2 rounded-xl animate-pop">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
+              {lastFailedAction === "scan" && lastScanPayload && (
+                <button
+                  type="button"
+                  disabled={Boolean(scanningBox)}
+                  onClick={handleRedoScan}
+                  className="ml-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                >
+                  <RotateCw className="w-3 h-3" /> Redo Scan
+                </button>
+              )}
+              {lastFailedAction === "analyze" && totalLines > 0 && (
+                <button
+                  type="button"
+                  disabled={analyzing}
+                  onClick={runAnalyze}
+                  className="ml-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                >
+                  <RotateCw className="w-3 h-3" /> Redo Analyze
+                </button>
+              )}
             </div>
           )}
 
@@ -1144,7 +1558,7 @@ export default function AiEntryTab({ onSaved }) {
 
       {fullscreenOverlay}
 
-      {/* AI Parsed Preview & Confirm Section */}
+      {/* AI Parsed Preview & Confirm Section (with Redo Analyze) */}
       {previewRows.length > 0 && (
         <section className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-blue-500/60 p-5 shadow-xl shadow-blue-600/10 animate-fade-up">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -1154,22 +1568,35 @@ export default function AiEntryTab({ onSaved }) {
                 Review AI Entries ({previewRows.length})
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Tweak any field if needed, then save everything in one tap.
+                Tweak any field, redo AI analysis, or save everything in one tap.
               </p>
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                disabled={analyzing || saving || totalLines === 0}
+                onClick={runAnalyze}
+                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-600 dark:text-blue-400 disabled:opacity-50 text-xs sm:text-sm font-semibold cursor-pointer transition-all active:scale-95"
+              >
+                <RotateCw
+                  className={`w-3.5 h-3.5 ${analyzing ? "animate-spin" : ""}`}
+                />
+                <span>{analyzing ? "Analyzing..." : "Redo Analyze"}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setPreviewRows([])}
-                className="flex-1 sm:flex-none px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
               >
                 Discard
               </button>
+
               <button
                 type="button"
                 onClick={handleSaveAll}
-                disabled={saving}
+                disabled={saving || analyzing}
                 className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold shadow-md shadow-emerald-600/25 cursor-pointer transition-all active:scale-95"
               >
                 {saving ? (

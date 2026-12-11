@@ -55,6 +55,60 @@ export default function App() {
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
   });
 
+  // Sync base history state & handle Android back gesture across tabs
+  useEffect(() => {
+    if (!window.history.state?.view) {
+      window.history.replaceState({ view: "tab", tab: activeTab }, "");
+    }
+
+    function handlePopState(e) {
+      const state = e.state;
+      // Ignore pops handled by AiEntryTab overlays (box / calculator)
+      if (state?.view === "box" || state?.view === "calc") return;
+
+      if (state?.view === "tab" && state.tab) {
+        setActiveTab(state.tab);
+      } else {
+        setActiveTab("dashboard");
+      }
+    }
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  function navigateToTab(nextTab) {
+    if (nextTab === activeTab) return;
+
+    if (nextTab === "dashboard") {
+      // Pop back cleanly if we arrived here from Dashboard
+      if (window.history.state?.pushedFromDashboard) {
+        window.history.back();
+        return;
+      }
+      window.history.replaceState({ view: "tab", tab: "dashboard" }, "");
+      setActiveTab("dashboard");
+      return;
+    }
+
+    if (activeTab === "dashboard") {
+      window.history.pushState(
+        { view: "tab", tab: nextTab, pushedFromDashboard: true },
+        ""
+      );
+    } else {
+      window.history.replaceState(
+        {
+          view: "tab",
+          tab: nextTab,
+          pushedFromDashboard: Boolean(window.history.state?.pushedFromDashboard),
+        },
+        ""
+      );
+    }
+    setActiveTab(nextTab);
+  }
+
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
     localStorage.setItem("theme", darkMode ? "dark" : "light");
@@ -153,7 +207,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
           {/* Brand Logo */}
           <button
-            onClick={() => setActiveTab("dashboard")}
+            onClick={() => navigateToTab("dashboard")}
             className="flex items-center gap-2.5 group cursor-pointer shrink-0 text-left"
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-600/25 group-hover:scale-105 transition-transform duration-200">
@@ -176,7 +230,7 @@ export default function App() {
               return (
                 <button
                   key={id}
-                  onClick={() => setActiveTab(id)}
+                  onClick={() => navigateToTab(id)}
                   className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs lg:text-sm font-semibold cursor-pointer transition-all duration-200 ${
                     active
                       ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm scale-[1.01]"
@@ -270,7 +324,7 @@ export default function App() {
           <DashboardTab
             key={demoVersion}
             transactions={transactions}
-            onNavigate={setActiveTab}
+            onNavigate={navigateToTab}
           />
         )}
         {activeTab === "reports" && (
@@ -302,7 +356,7 @@ export default function App() {
             return (
               <button
                 key={id}
-                onClick={() => setActiveTab(id)}
+                onClick={() => navigateToTab(id)}
                 className={`py-2 px-0.5 rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold cursor-pointer transition-all duration-200 active:scale-95 ${
                   active
                     ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
