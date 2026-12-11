@@ -109,11 +109,7 @@ export default function App() {
       <AppHeader
         activeTab={activeTab}
         onNavigate={navigateToTab}
-        resettingDemo={resettingDemo}
-        onResetDemo={handleResetDemo}
         onOpenSettings={openSettings}
-        darkMode={darkMode}
-        onToggleTheme={() => setDarkMode((prev) => !prev)}
         canInstall={Boolean(deferredPrompt)}
         onInstall={handleInstall}
       />

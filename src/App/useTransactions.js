@@ -62,11 +62,11 @@ export function useTransactions(onToast) {
   function handleResetDemo() {
     return runDatabaseReset({
       confirmMessage:
-        "Clear ALL existing transaction history and load 300 fresh demo entries covering the last 3 months?",
+        "Clear ALL existing transaction history and load 500 fresh demo entries covering the last 5 months?",
       setBusy: setResettingDemo,
       action: () => resetToDemoData(db),
       getToastMessage: (insertedCount) =>
-        `History cleared! Loaded ${insertedCount} demo entries (3 months).`,
+        `History cleared! Loaded ${insertedCount} demo entries (5 months).`,
       fallbackError: "Failed to reset demo data.",
     });
   }

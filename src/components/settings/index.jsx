@@ -152,7 +152,7 @@ export default function SettingsModal({
                     Reset Demo (With Demo Values)
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Clears history, loads 300 demo entries (3 months), and
+                    Clears history, loads 500 demo entries (5 months), and
                     restores default opening balances.
                   </p>
                 </div>

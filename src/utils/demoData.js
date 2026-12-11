@@ -11,7 +11,7 @@ export const ZERO_OPENING_BALANCES = {
 };
 
 // Seeded PRNG (Mulberry32) so "Reset to Demo" always loads consistent, balanced data
-function createSeededRandom(seed = 20261211) {
+function createSeededRandom(seed = 20261212) {
   let a = seed;
   return function () {
     let t = (a += 0x6d2b79f5);
@@ -41,82 +41,94 @@ function randAmount(rand, min, max, step = 5) {
 
 const EXPENSE_TEMPLATES = {
   PhonePe: [
-    { category: "Recharge", name: "Mobile Recharge", min: 239, max: 599, step: 10, desc: "Prepaid mobile plan recharge via PhonePe" },
-    { category: "Recharge", name: "Fiber Broadband", min: 499, max: 799, step: 50, desc: "Monthly broadband internet bill" },
-    { category: "Personal Care", name: "Sensodyne", min: 115, max: 195, step: 5, desc: "Bought Sensodyne toothpaste via PhonePe" },
-    { category: "Personal Care", name: "Nivea Face Wash", min: 120, max: 185, step: 5, desc: "Bought Nivea face wash via PhonePe" },
-    { category: "Personal Care", name: "Park Avenue Soap", min: 90, max: 160, step: 5, desc: "Bought bath soap pack via PhonePe" },
-    { category: "Household", name: "Flushmatic", min: 120, max: 180, step: 5, desc: "Bought bathroom cleaner via PhonePe" },
-    { category: "Household", name: "Detergent Pack", min: 110, max: 220, step: 10, desc: "Laundry detergent refill via PhonePe" },
-    { category: "Food", name: "Doi", min: 35, max: 65, step: 5, desc: "Bought fresh Doi using PhonePe" },
-    { category: "Food", name: "7up", min: 25, max: 50, step: 5, desc: "Bought chilled 7up bottle using PhonePe" },
-    { category: "Food", name: "Biryani", min: 140, max: 260, step: 10, desc: "Ordered chicken biryani via PhonePe" },
-    { category: "Groceries", name: "Supermarket Run", min: 180, max: 450, step: 10, desc: "Weekly cooking oil, atta, and staples" },
-    { category: "Medicine", name: "Pharmacy Meds", min: 60, max: 240, step: 10, desc: "Purchased OTC medicines via PhonePe" },
-    { category: "Entertainment", name: "Movie Ticket", min: 180, max: 350, step: 10, desc: "Booked movie ticket online" },
-    { category: "Clothing", name: "Casual T-Shirt", min: 299, max: 599, step: 50, desc: "Ordered cotton tee online" },
-    { category: "Gift", name: "Birthday Gift", min: 200, max: 500, step: 50, desc: "Purchased gift for a friend" },
+    { category: "Recharge", name: "Jio Prepaid Plan", min: 239, max: 399, step: 10, desc: "Monthly mobile recharge via PhonePe" },
+    { category: "Recharge", name: "Airtel Fiber Bill", min: 499, max: 799, step: 50, desc: "Monthly home Wi-Fi broadband payment" },
+    { category: "Recharge", name: "Electricity Bill", min: 320, max: 680, step: 20, desc: "CESC electricity bill paid via PhonePe" },
+    { category: "Personal Care", name: "Cetaphil Cleanser", min: 180, max: 340, step: 10, desc: "Bought skincare cleanser online via PhonePe" },
+    { category: "Personal Care", name: "Himalaya Neem Wash", min: 95, max: 165, step: 5, desc: "Bought face wash pack via PhonePe" },
+    { category: "Personal Care", name: "Colgate MaxFresh", min: 85, max: 145, step: 5, desc: "Bought toothpaste twin pack via PhonePe" },
+    { category: "Personal Care", name: "Dove Bath Bar", min: 110, max: 185, step: 5, desc: "Bought bath soap multipack via PhonePe" },
+    { category: "Household", name: "Lizol Disinfectant", min: 110, max: 210, step: 10, desc: "Bought floor cleaner bottle via PhonePe" },
+    { category: "Household", name: "Surf Excel Liquid", min: 140, max: 260, step: 10, desc: "Laundry detergent refill via PhonePe" },
+    { category: "Household", name: "Vim Dishwash Gel", min: 90, max: 155, step: 5, desc: "Kitchen dishwashing liquid via PhonePe" },
+    { category: "Food", name: "Mishti Doi", min: 40, max: 80, step: 5, desc: "Bought fresh sweet curd via PhonePe" },
+    { category: "Food", name: "Cold Coffee", min: 45, max: 95, step: 5, desc: "Evening iced coffee at cafe via PhonePe" },
+    { category: "Food", name: "Chicken Roll", min: 70, max: 130, step: 10, desc: "Ordered Kolkata egg chicken roll via PhonePe" },
+    { category: "Food", name: "Masala Dosa", min: 80, max: 150, step: 10, desc: "South Indian breakfast order via PhonePe" },
+    { category: "Food", name: "Mutton Biryani", min: 190, max: 320, step: 10, desc: "Weekend biryani delivery via PhonePe" },
+    { category: "Groceries", name: "Blinkit Essentials", min: 160, max: 380, step: 10, desc: "Mustard oil, basmati rice, and pulses" },
+    { category: "Groceries", name: "Milk & Paneer", min: 75, max: 145, step: 5, desc: "Fresh dairy order via PhonePe" },
+    { category: "Medicine", name: "Apollo Pharmacy", min: 80, max: 260, step: 10, desc: "Vitamins and OTC pharmacy bill via PhonePe" },
+    { category: "Entertainment", name: "PVR Movie Ticket", min: 180, max: 340, step: 10, desc: "Weekend cinema ticket booked online" },
+    { category: "Entertainment", name: "Spotify Premium", min: 119, max: 139, step: 10, desc: "Monthly music streaming subscription" },
+    { category: "Clothing", name: "Cotton Polo Tee", min: 299, max: 549, step: 50, desc: "Bought casual polo t-shirt online" },
+    { category: "Gift", name: "Anniversary Bouquet", min: 220, max: 450, step: 10, desc: "Ordered flowers and greeting card" },
   ],
   Wallet: [
-    { category: "Travel", name: "Rail", min: 10, max: 45, step: 5, desc: "Local train ticket fare from Wallet" },
-    { category: "Travel", name: "Metro Recharge", min: 50, max: 150, step: 10, desc: "Kolkata Metro smart card top-up" },
-    { category: "Travel", name: "Auto Fare", min: 15, max: 40, step: 5, desc: "Daily shared auto commute" },
-    { category: "Food", name: "Maggie", min: 20, max: 80, step: 5, desc: "Bought Masala Maggie packets using Wallet" },
-    { category: "Food", name: "Ching's Noodles", min: 60, max: 135, step: 5, desc: "Bought Ching's Schezwan noodles using Wallet" },
-    { category: "Food", name: "Doi", min: 30, max: 55, step: 5, desc: "Bought sweet curd from local shop" },
-    { category: "Food", name: "Nimki & Tea", min: 15, max: 45, step: 5, desc: "Evening tea and nimki snacks" },
-    { category: "Food", name: "Pepsi", min: 20, max: 45, step: 5, desc: "Bought cold drink from local store" },
-    { category: "Groceries", name: "Fresh Vegetables", min: 45, max: 140, step: 5, desc: "Bought daily vegetables from market" },
-    { category: "Household", name: "Storage Box", min: 40, max: 120, step: 10, desc: "Bought utility container using Wallet" },
-    { category: "Personal Care", name: "Haircut", min: 60, max: 120, step: 10, desc: "Salon grooming expense" },
-    { category: "Medicine", name: "Medical Store", min: 35, max: 110, step: 5, desc: "Bought basic pharmacy items" },
+    { category: "Travel", name: "Suburban Rail", min: 10, max: 40, step: 5, desc: "Daily local train ticket from Wallet" },
+    { category: "Travel", name: "Metro Smart Card", min: 50, max: 130, step: 10, desc: "Kolkata Metro card recharge from Wallet" },
+    { category: "Travel", name: "Shared Auto", min: 15, max: 45, step: 5, desc: "Short commute by shared auto" },
+    { category: "Travel", name: "AC Bus Ticket", min: 25, max: 60, step: 5, desc: "City bus fare paid from Wallet" },
+    { category: "Food", name: "Luchi & Alur Dom", min: 35, max: 70, step: 5, desc: "Morning breakfast stall from Wallet" },
+    { category: "Food", name: "Momos Plate", min: 45, max: 85, step: 5, desc: "Steamed chicken momos from Wallet" },
+    { category: "Food", name: "Masala Chai & Toast", min: 20, max: 45, step: 5, desc: "Evening tea break paid from Wallet" },
+    { category: "Food", name: "Amul Lassi", min: 25, max: 45, step: 5, desc: "Chilled lassi from local dairy booth" },
+    { category: "Food", name: "Samosa & Jalebi", min: 25, max: 60, step: 5, desc: "Evening snacks from sweet shop" },
+    { category: "Groceries", name: "Seasonal Sabzi", min: 45, max: 130, step: 5, desc: "Fresh potatoes, tomatoes, and greens" },
+    { category: "Groceries", name: "Banana & Apples", min: 50, max: 120, step: 10, desc: "Bought fresh fruits from local vendor" },
+    { category: "Household", name: "LED Bulb Pack", min: 65, max: 145, step: 5, desc: "Bought 9W LED bulbs for home" },
+    { category: "Personal Care", name: "Neighborhood Salon", min: 70, max: 130, step: 10, desc: "Monthly haircut and trim" },
+    { category: "Medicine", name: "Local Chemist", min: 35, max: 105, step: 5, desc: "Pain balm and paracetamol strips" },
   ],
   Cash: [
-    { category: "Food", name: "Street Snacks", min: 20, max: 70, step: 5, desc: "Phuchka and evening snacks paid in Cash" },
-    { category: "Food", name: "Bakery Bread", min: 25, max: 65, step: 5, desc: "Bought bread and biscuits in Cash" },
-    { category: "Groceries", name: "Morning Market", min: 50, max: 160, step: 10, desc: "Bought fruits and veggies in Cash" },
-    { category: "Travel", name: "Rickshaw Fare", min: 20, max: 50, step: 5, desc: "Short local rickshaw ride" },
-    { category: "Household", name: "Hardware Item", min: 30, max: 120, step: 10, desc: "Small home repair supplies" },
+    { category: "Food", name: "Phuchka & Churmur", min: 20, max: 60, step: 5, desc: "Evening street snacks paid in Cash" },
+    { category: "Food", name: "Local Bakery Loaf", min: 30, max: 75, step: 5, desc: "Fresh brown bread and butter biscuits" },
+    { category: "Groceries", name: "Morning Fish Market", min: 80, max: 180, step: 10, desc: "Fresh rohu fish and greens in Cash" },
+    { category: "Travel", name: "Cycle Rickshaw", min: 20, max: 50, step: 5, desc: "Short neighborhood rickshaw ride" },
+    { category: "Household", name: "Ironing & Laundry", min: 30, max: 85, step: 5, desc: "Clothes pressing charges paid in Cash" },
+    { category: "Household", name: "Hardware & Tape", min: 25, max: 95, step: 5, desc: "Small electrical tape and hooks" },
   ],
 };
 
 const INCOME_TEMPLATES = {
   PhonePe: [
-    { category: "Freelance", name: "Freelance Project", min: 1200, max: 3200, step: 100, desc: "Freelance client milestone payment into PhonePe" },
-    { category: "Income", name: "Serpclix", min: 550, max: 1550, step: 25, desc: "Online payout received from Serpclix into PhonePe" },
-    { category: "Allowance", name: "Allowance", min: 900, max: 2000, step: 100, desc: "Monthly allowance received in PhonePe" },
-    { category: "Bonus", name: "Cashback & Bonus", min: 350, max: 1100, step: 50, desc: "Referral bonus and rewards in PhonePe" },
+    { category: "Freelance", name: "UI Design Sprint", min: 1800, max: 3600, step: 100, desc: "Freelance landing page milestone in PhonePe" },
+    { category: "Income", name: "Serpclix Payout", min: 700, max: 1650, step: 25, desc: "Monthly online micro-task payout to PhonePe" },
+    { category: "Income", name: "UserTesting Reward", min: 850, max: 1850, step: 50, desc: "Usability feedback payout received in PhonePe" },
+    { category: "Allowance", name: "Monthly Allowance", min: 1200, max: 2400, step: 100, desc: "Monthly personal allowance in PhonePe" },
+    { category: "Bonus", name: "UPI Cashback Reward", min: 450, max: 1100, step: 50, desc: "App referral bonus and cashback in PhonePe" },
   ],
   Wallet: [
-    { category: "Allowance", name: "Allowance", min: 300, max: 850, step: 50, desc: "Personal allowance received into Wallet" },
-    { category: "Bonus", name: "Bonus", min: 200, max: 650, step: 50, desc: "Bonus cash added to Wallet" },
+    { category: "Allowance", name: "Pocket Allowance", min: 300, max: 700, step: 50, desc: "Regular pocket allowance added to Wallet" },
+    { category: "Bonus", name: "Family Gift Cash", min: 200, max: 550, step: 50, desc: "Festive cash gift kept in Wallet" },
+    { category: "Income", name: "Weekend Tuition", min: 350, max: 750, step: 50, desc: "Part-time tutoring fee received in Wallet" },
   ],
 };
 
 const TRANSFER_TEMPLATES = [
-  { from: "PhonePe", to: "Wallet", name: "Wallet Top-up", min: 250, max: 650, step: 50, desc: "Transfer from PhonePe to Wallet for daily expenses" },
-  { from: "PhonePe", to: "Wallet", name: "Coin Conversion", min: 150, max: 400, step: 50, desc: "Transfer from PhonePe to Wallet for small change" },
-  { from: "Wallet", to: "Cash", name: "Cash Withdrawal", min: 150, max: 400, step: 50, desc: "Moved cash from Wallet for local market shopping" },
-  { from: "PhonePe", to: "Cash", name: "ATM Cash", min: 200, max: 500, step: 50, desc: "Transfer from PhonePe to Cash for travel & errands" },
+  { from: "PhonePe", to: "Wallet", name: "Wallet Top-up", min: 300, max: 550, step: 50, desc: "Transfer from PhonePe to Wallet for daily travel" },
+  { from: "PhonePe", to: "Wallet", name: "Market Allowance", min: 250, max: 450, step: 50, desc: "Moved money from PhonePe to Wallet for groceries" },
+  { from: "Wallet", to: "Cash", name: "Small Change Cash", min: 100, max: 250, step: 50, desc: "Moved cash from Wallet for local market shopping" },
+  { from: "PhonePe", to: "Cash", name: "ATM Withdrawal", min: 150, max: 350, step: 50, desc: "Cash withdrawn from PhonePe linked bank at ATM" },
 ];
 
 export function generateDemoTransactions() {
-  const rand = createSeededRandom(20261211);
+  const rand = createSeededRandom(20261212);
   const rows = [];
 
-  // Helper to spread entries evenly across 90 days (3 months) with slight jitter
+  // Helper to spread entries evenly across 150 days (5 months) with slight jitter
   function spreadDay(index, total) {
-    const base = Math.floor((index / total) * 89);
+    const base = Math.floor((index / total) * 149);
     const jitter = Math.floor(rand() * 3) - 1;
-    return Math.min(89, Math.max(0, base + jitter));
+    return Math.min(149, Math.max(0, base + jitter));
   }
 
-  // 1. 30 Income entries (18 PhonePe, 12 Wallet)
-  for (let i = 0; i < 30; i++) {
-    const account = i < 18 ? "PhonePe" : "Wallet";
+  // 1. 50 Income entries (35 PhonePe, 15 Wallet)
+  for (let i = 0; i < 50; i++) {
+    const account = i < 35 ? "PhonePe" : "Wallet";
     const tpl = pick(rand, INCOME_TEMPLATES[account]);
     rows.push({
-      date: formatLocalDate(spreadDay(i, 30)),
+      date: formatLocalDate(spreadDay(i, 50)),
       transaction_type: "income",
       amount: randAmount(rand, tpl.min, tpl.max, tpl.step),
       category: tpl.category,
@@ -127,19 +139,19 @@ export function generateDemoTransactions() {
     });
   }
 
-  // 2. 30 Transfer entries (15 PhonePe->Wallet, 10 Wallet->Cash, 5 PhonePe->Cash)
-  for (let i = 0; i < 30; i++) {
+  // 2. 50 Transfer entries (25 PhonePe->Wallet, 15 Wallet->Cash, 10 PhonePe->Cash)
+  for (let i = 0; i < 50; i++) {
     let tpl;
-    if (i < 15) {
+    if (i < 25) {
       tpl = i % 2 === 0 ? TRANSFER_TEMPLATES[0] : TRANSFER_TEMPLATES[1];
-    } else if (i < 25) {
+    } else if (i < 40) {
       tpl = TRANSFER_TEMPLATES[2];
     } else {
       tpl = TRANSFER_TEMPLATES[3];
     }
 
     rows.push({
-      date: formatLocalDate(spreadDay(i, 30)),
+      date: formatLocalDate(spreadDay(i, 50)),
       transaction_type: "transfer",
       amount: randAmount(rand, tpl.min, tpl.max, tpl.step),
       category: "Transfer",
@@ -150,15 +162,15 @@ export function generateDemoTransactions() {
     });
   }
 
-  // 3. 240 Expense entries (100 PhonePe, 110 Wallet, 30 Cash)
-  for (let i = 0; i < 240; i++) {
+  // 3. 400 Expense entries (155 PhonePe, 185 Wallet, 60 Cash)
+  for (let i = 0; i < 400; i++) {
     let account = "Wallet";
-    if (i < 100) account = "PhonePe";
-    else if (i >= 210) account = "Cash";
+    if (i < 155) account = "PhonePe";
+    else if (i >= 340) account = "Cash";
 
     const tpl = pick(rand, EXPENSE_TEMPLATES[account]);
     rows.push({
-      date: formatLocalDate(spreadDay(i, 240)),
+      date: formatLocalDate(spreadDay(i, 400)),
       transaction_type: "expense",
       amount: randAmount(rand, tpl.min, tpl.max, tpl.step),
       category: tpl.category,
@@ -189,7 +201,7 @@ export async function resetToDemoData(db) {
   // 1. Clear all existing rows from Supabase
   await deleteAllTransactions(db);
 
-  // 2. Generate 300 rows covering 3 months & insert in batches of 100
+  // 2. Generate 500 rows covering 5 months & insert in batches of 100
   const demoRows = generateDemoTransactions();
   const BATCH_SIZE = 100;
 
